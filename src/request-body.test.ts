@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { parseCodexRequestBody, parseRequestBody } from "./request-body.js";
+import {
+  deviceForAccount,
+  parseCodexRequestBody,
+  parseRequestBody,
+} from "./request-body.js";
 
 const accountUuid = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const nextAccountUuid = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
@@ -68,7 +72,11 @@ describe("Claude request parsing", () => {
         ...request,
         metadata: {
           ...request.metadata,
-          user_id: JSON.stringify({ ...user, account_uuid: nextAccountUuid }),
+          user_id: JSON.stringify({
+            ...user,
+            account_uuid: nextAccountUuid,
+            device_id: deviceForAccount(sessionId, nextAccountUuid),
+          }),
         },
       });
     },
@@ -151,6 +159,78 @@ describe("Claude request parsing", () => {
     const parsed = parseRequestBody(body);
     expect(parsed.affinityId).toBeNull();
     expect(parsed.forAccount(nextAccountUuid)).toBe(body);
+  });
+});
+
+describe("Claude device id per account", () => {
+  const device = "81d21f764d50b1fc6ae4ed436840f4295c77e5307e89fa497f3eac72d3f1db2e";
+  const userOf = (body: Uint8Array) =>
+    JSON.parse(
+      JSON.parse(new TextDecoder().decode(body)).metadata.user_id,
+    ) as Record<string, unknown>;
+  const request = (account: unknown) =>
+    encode({
+      model: "claude-fable-5",
+      metadata: {
+        user_id: JSON.stringify({
+          device_id: device,
+          account_uuid: account,
+          session_id: sessionId,
+        }),
+      },
+    });
+
+  it("fills the empty account uuid a pass-routed CLI sends and gives each account its own device", () => {
+    const parsed = parseRequestBody(request(""));
+    const first = userOf(parsed.forAccount(accountUuid));
+    const second = userOf(parsed.forAccount(nextAccountUuid));
+    expect(first).toEqual({
+      device_id: deviceForAccount(device, accountUuid),
+      account_uuid: accountUuid,
+      session_id: sessionId,
+    });
+    expect(second.account_uuid).toBe(nextAccountUuid);
+    expect(second.device_id).toBe(deviceForAccount(device, nextAccountUuid));
+    expect(first.device_id).not.toBe(second.device_id);
+    expect(first.device_id).not.toBe(device);
+    expect(first.device_id).toMatch(/^[0-9a-f]{64}$/u);
+  });
+
+  it("keeps a device stable for one account and distinct across CLI homes", () => {
+    expect(deviceForAccount(device, accountUuid)).toBe(
+      deviceForAccount(device, accountUuid.toUpperCase()),
+    );
+    expect(deviceForAccount(device, accountUuid)).not.toBe(
+      deviceForAccount(`${device.slice(0, -1)}f`, accountUuid),
+    );
+  });
+
+  it("rewrites the device even when the account already matches", () => {
+    const parsed = parseRequestBody(request(accountUuid));
+    expect(userOf(parsed.forAccount(accountUuid)).device_id).toBe(
+      deviceForAccount(device, accountUuid),
+    );
+  });
+
+  it("leaves a request without a device byte-identical for the same account", () => {
+    const body = encode({
+      metadata: {
+        user_id: JSON.stringify({ account_uuid: accountUuid, session_id: sessionId }),
+      },
+    });
+    expect(parseRequestBody(body).forAccount(accountUuid)).toBe(body);
+  });
+
+  it("rewrites the device of the legacy user id", () => {
+    const body = encode({
+      metadata: { user_id: `user_${device}_account_${accountUuid}_session_${sessionId}` },
+    });
+    const out = JSON.parse(
+      new TextDecoder().decode(parseRequestBody(body).forAccount(nextAccountUuid)),
+    );
+    expect(out.metadata.user_id).toBe(
+      `user_${deviceForAccount(device, nextAccountUuid)}_account_${nextAccountUuid}_session_${sessionId}`,
+    );
   });
 });
 

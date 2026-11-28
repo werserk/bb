@@ -3055,6 +3055,12 @@ describe("Account Pool plugin", () => {
           "Claude Code limits Opus to a 200k context window behind a custom base URL; the hub forwards to Anthropic's API",
       },
       {
+        name: "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
+        value: "1",
+        reason:
+          "Claude Code otherwise calls api.anthropic.com directly (telemetry, error reports), bypassing the hub and leaving from this machine's address",
+      },
+      {
         name: "BB_ACCOUNT_POOL_PARENT_URL",
         value: { serverPath: "/api/v1/plugins/account-pool-prewarm/http" },
         reason: "Account Pooler hub for nested bb servers on this machine",
@@ -8750,6 +8756,7 @@ describe("Account Pool nested proxy", () => {
       "ANTHROPIC_AUTH_TOKEN",
       "ENABLE_TOOL_SEARCH",
       "_CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL",
+      "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
       "ENABLE_PROMPT_CACHING_1H",
       "BB_ACCOUNT_POOL_PARENT_URL",
       "BB_ACCOUNT_POOL_PARENT_TOKEN",
@@ -10227,6 +10234,7 @@ describe("worker passes", () => {
         ANTHROPIC_AUTH_TOKEN: token,
         ENABLE_TOOL_SEARCH: "true",
         _CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL: "1",
+        CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
         [PARENT_URL_ENV]: expect.objectContaining({ serverPath: expect.any(String) }),
         [PARENT_TOKEN_ENV]: token,
       });

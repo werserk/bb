@@ -855,6 +855,12 @@ export function createAccountPoolPlugin(
           reason:
             "Claude Code limits Opus to a 200k context window behind a custom base URL; the hub forwards to Anthropic's API",
         },
+        {
+          name: "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
+          value: "1",
+          reason:
+            "Claude Code otherwise calls api.anthropic.com directly (telemetry, error reports), bypassing the hub and leaving from this machine's address",
+        },
         ...(await subscriptionCacheEntries()),
         ...projectHeaderEntries(projectId),
       ]),
