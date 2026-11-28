@@ -3,6 +3,7 @@ import { Buffer } from "node:buffer";
 import { and, desc, eq, sql } from "drizzle-orm";
 import {
   appendDaemonEventsInTransaction,
+  applyServiceFinalReplyAttentionInTransaction,
   deriveStoredEventItemFields,
   findLastCompletedRootStoredTurn,
   findLatestUnresolvedClientTurnRequestIdAfterSequence,
@@ -19,6 +20,7 @@ import type {
   AcceptedDaemonEvent,
   AppendDaemonEventInput,
   AppendDaemonEventsResult,
+  RaisedServiceFinalReply,
 } from "@bb/db";
 import {
   hostDaemonEventBatchRequestSchema,
@@ -58,6 +60,7 @@ import {
   type ThreadLifecycleOutcome,
 } from "../services/threads/lifecycle/run.js";
 import { finishThreadLifecycle } from "../services/threads/lifecycle/finish.js";
+import { announceServiceFinalReplies } from "../services/threads/owner-post.js";
 import { deferAfterResponse } from "../services/lib/response-deferral.js";
 import { runtimeErrorLogFields } from "../services/lib/error-log-fields.js";
 import { dropSettledThreadSessionOptionSelections } from "../services/threads/thread-session-options.js";
@@ -893,9 +896,18 @@ export function registerInternalEventRoutes(app: Hono, deps: AppDeps): void {
       });
       const postableEvents = labelledEntries.map((entry) => entry.envelope);
       let appendResult: AppendDaemonEventsResult;
+      let raisedFinalReplies: RaisedServiceFinalReply[] = [];
       try {
         appendResult = deps.db.transaction(
-          (tx) => appendDaemonEventsInTransaction(tx, eventInputs),
+          (tx) => {
+            const appended = appendDaemonEventsInTransaction(tx, eventInputs);
+            raisedFinalReplies = applyServiceFinalReplyAttentionInTransaction(
+              tx,
+              eventInputs,
+              appended,
+            );
+            return appended;
+          },
           { behavior: "immediate" },
         );
       } catch (error) {
@@ -928,6 +940,7 @@ export function registerInternalEventRoutes(app: Hono, deps: AppDeps): void {
         eventInputs,
         insertedInputIndexes: appendResult.insertedInputIndexes,
       });
+      announceServiceFinalReplies(deps, raisedFinalReplies);
       const turnTraceBatch = {
         committedAt,
         events: postableEvents,

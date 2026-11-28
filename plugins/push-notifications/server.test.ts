@@ -782,6 +782,39 @@ describe("push sender", () => {
     }
   });
 
+  it("sends one owner-post push for a hidden turn's final reply and none from its idle", async () => {
+    const host = await setup();
+    try {
+      await host.addSubscription();
+      const thread = host.setThread({ status: "active", title: "Coordinator" });
+
+      // Core emits the final reply of a qualifying hidden turn as an owner
+      // post, then the turn's idle with the attention it skipped.
+      await host.harness.behavior.emitThreadEvent(
+        "experimental_thread.ownerPost",
+        { thread, text: "The release is ready" },
+      );
+      host.setThread({ id: thread.id, status: "idle", title: "Coordinator" });
+      await host.harness.behavior.emitThreadEvent("thread.idle", {
+        thread: { ...thread, status: "idle" },
+        lastAssistantText: "The release is ready",
+        experimental_attention: "skipped",
+      });
+
+      await vi.waitFor(() => expect(host.expo.requests).toHaveLength(1));
+      expect(host.expo.requests[0]).toEqual([
+        expect.objectContaining({
+          body: "The release is ready",
+          data: expect.objectContaining({ kind: "owner-post" }),
+        }),
+      ]);
+      await waitForCoalesce();
+      expect(host.expo.requests).toHaveLength(1);
+    } finally {
+      await host.cleanup();
+    }
+  });
+
   it("sends one notification for an owner turn with a post, however late the turn ends", async () => {
     const host = await setup();
     try {

@@ -109,3 +109,55 @@ describe("bb.experimental_threads.experimental_childNoticeCapabilities (server)"
     });
   });
 });
+
+describe("bb.experimental_threads.experimental_serviceTurnCapabilities (server)", () => {
+  /** The plugin reader rule: rely on final replies only for a known version. */
+  function finalRepliesShown(caps: {
+    serviceTurns: { version: 1; finalReply?: { version: number } };
+  }): boolean {
+    return caps.serviceTurns.finalReply?.version === 1;
+  }
+
+  it("reports final replies to plugins and over HTTP", async () => {
+    await withPluginHarness(async (harness, workDir) => {
+      const rootDir = await writePlugin(
+        workDir,
+        "bb-plugin-final-reply-capability",
+        `export default function plugin(bb: any) {
+          const caps = bb.experimental_threads.experimental_serviceTurnCapabilities();
+          const shown = caps?.serviceTurns?.version === 1 && caps.serviceTurns.finalReply?.version === 1;
+          bb.experimental_threads.setAttentionPolicy(
+            shown ? "thr_final_reply" : "thr_explicit_post",
+            { backgroundTurns: "silent" },
+          );
+        }`,
+      );
+      const entry = await harness.pluginService.installPath(rootDir);
+      expect(entry.status).toBe("running");
+      expect(getThreadAttentionPolicy("thr_final_reply")).toEqual({
+        backgroundTurns: "silent",
+      });
+      expect(getThreadAttentionPolicy("thr_explicit_post")).toBeNull();
+      const response = await harness.app.request(
+        "/api/v1/capabilities/service-turns",
+      );
+      expect(await response.json()).toEqual({
+        serviceTurns: { version: 1, finalReply: { version: 1 } },
+      });
+    });
+  });
+
+  it("reads a missing or unknown final-reply version as hidden replies", () => {
+    expect(finalRepliesShown({ serviceTurns: { version: 1 } })).toBe(false);
+    expect(
+      finalRepliesShown({
+        serviceTurns: { version: 1, finalReply: { version: 2 } },
+      }),
+    ).toBe(false);
+    expect(
+      finalRepliesShown({
+        serviceTurns: { version: 1, finalReply: { version: 1 } },
+      }),
+    ).toBe(true);
+  });
+});
