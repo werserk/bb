@@ -212,6 +212,24 @@ describe("Claude device id per account", () => {
     );
   });
 
+  it.each([
+    { label: "absent", user: { device_id: device, session_id: sessionId } },
+    { label: "a non-uuid string", user: { device_id: device, account_uuid: "nope", session_id: sessionId } },
+    { label: "a number", user: { device_id: device, account_uuid: 7, session_id: sessionId } },
+  ])("leaves the device and body untouched when the account is $label", ({ user }) => {
+    const body = encode({ metadata: { user_id: JSON.stringify(user) } });
+    expect(parseRequestBody(body).forAccount(accountUuid)).toBe(body);
+  });
+
+  it("fills a null account and rewrites the device", () => {
+    const parsed = parseRequestBody(request(null));
+    expect(userOf(parsed.forAccount(accountUuid))).toEqual({
+      device_id: deviceForAccount(device, accountUuid),
+      account_uuid: accountUuid,
+      session_id: sessionId,
+    });
+  });
+
   it("leaves a request without a device byte-identical for the same account", () => {
     const body = encode({
       metadata: {
