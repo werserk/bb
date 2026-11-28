@@ -5,9 +5,45 @@ import {
 } from "@bb/domain";
 import type { TimelineRow } from "@bb/server-contract";
 import type { ThreadEventWithMetaLike } from "./accepted-client-request-context.js";
+import type { ServiceFinalReplies } from "./service-final-reply.js";
 
+/** The row, marked as a service reply, when it holds the reply message. */
+function markServiceFinalReplyRow(
+  row: TimelineRow,
+  replySeq: number | null,
+): TimelineRow | null {
+  return replySeq !== null &&
+    row.kind === "conversation" &&
+    row.role === "assistant" &&
+    row.sourceSeqStart <= replySeq &&
+    replySeq <= row.sourceSeqEnd
+    ? { ...row, serviceReply: true }
+    : null;
+}
+
+/** The reply row of a qualifying turn, marked, from a turn's rows. */
+export function selectServiceFinalReplyRows(
+  rows: readonly TimelineRow[],
+  replySeq: number,
+): TimelineRow[] {
+  return rows.flatMap((row): TimelineRow[] => {
+    const reply = markServiceFinalReplyRow(row, replySeq);
+    if (reply !== null) return [reply];
+    return row.kind === "turn"
+      ? selectServiceFinalReplyRows(row.children ?? [], replySeq)
+      : [];
+  });
+}
+
+/**
+ * Classifies hidden service turns. `serviceFinalReplies` names every
+ * qualifying turn (resolved from the whole stored turn): the rows of such a
+ * turn are hidden by turn membership, except its reply row, which is kept
+ * and marked `serviceReply`, and the usual exceptions.
+ */
 export function classifyServiceTurns(
   events: readonly ThreadEventWithMetaLike[],
+  serviceFinalReplies: ServiceFinalReplies = new Map(),
 ) {
   const requestIds = new Set<ClientTurnRequestId>();
   const turnIds = new Set<string>();
@@ -80,7 +116,12 @@ export function classifyServiceTurns(
       rows: readonly TimelineRow[],
       showLiveWork = false,
     ): TimelineRow[] {
-      const exceptions = (row: TimelineRow): TimelineRow[] => {
+      const exceptions = (
+        row: TimelineRow,
+        replySeq: number | null = null,
+      ): TimelineRow[] => {
+        const reply = markServiceFinalReplyRow(row, replySeq);
+        if (reply !== null) return [reply];
         if (
           row.kind === "conversation" &&
           row.role === "assistant" &&
@@ -94,7 +135,9 @@ export function classifyServiceTurns(
         )
           return [row];
         if (row.kind === "turn")
-          return (row.children ?? []).flatMap(exceptions);
+          return (row.children ?? []).flatMap((child) =>
+            exceptions(child, replySeq),
+          );
         if (
           showLiveWork &&
           row.turnId !== null &&
@@ -113,11 +156,15 @@ export function classifyServiceTurns(
           return [row];
         return [];
       };
-      const visible = rows.flatMap((row) =>
-        hiddenAt(row.sourceSeqStart) || requestSequences.has(row.sourceSeqStart)
+      const visible = rows.flatMap((row) => {
+        const entry =
+          row.turnId === null ? undefined : serviceFinalReplies.get(row.turnId);
+        if (entry !== undefined) return exceptions(row, entry.replySeq);
+        return hiddenAt(row.sourceSeqStart) ||
+          requestSequences.has(row.sourceSeqStart)
           ? exceptions(row)
-          : [row],
-      );
+          : [row];
+      });
       if (!showLiveWork || liveTurns.size === 0) return visible;
       for (const [turnId, { meta, event }] of liveTurns) {
         visible.push({

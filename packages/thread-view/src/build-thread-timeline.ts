@@ -2,7 +2,11 @@ import {
   createBufferedTextInstanceKey,
   resolveBufferedTextIdentity,
 } from "./buffered-text-identity.js";
-import { classifyServiceTurns } from "./service-turn-projection.js";
+import {
+  classifyServiceTurns,
+  selectServiceFinalReplyRows,
+} from "./service-turn-projection.js";
+import type { ServiceFinalReplies } from "./service-final-reply.js";
 import type {
   ProviderCommand,
   ThreadContextWindowUsage,
@@ -109,6 +113,7 @@ interface BuildThreadTimelineFromEventsArgs {
   events: ThreadEventWithMeta[];
   fold?: EventProjectionFold;
   options: ThreadTimelineFromEventsOptions;
+  serviceFinalReplies?: ServiceFinalReplies;
   serviceTurnContextEvents?: ThreadEventWithMeta[];
 }
 
@@ -175,6 +180,7 @@ interface BuildThreadTimelineTurnDetailsFromEventsOptions {
 interface BuildThreadTimelineTurnDetailsFromEventsArgs {
   events: ThreadEventWithMeta[];
   options: BuildThreadTimelineTurnDetailsFromEventsOptions;
+  serviceFinalReplies?: ServiceFinalReplies;
 }
 
 type ThreadTimelineTurnDetailsFromEventsResult =
@@ -1294,7 +1300,10 @@ export function buildThreadTimelineFromProjection(
     ...(args.serviceTurnContextEvents ?? []),
     ...args.acceptedClientRequestContext.acceptedClientRequestEvents,
   ];
-  const service = classifyServiceTurns(classificationEvents);
+  const service = classifyServiceTurns(
+    classificationEvents,
+    args.serviceFinalReplies,
+  );
   const hideService = args.options.includeService !== true;
   const serviceCurrent = hideService && service.latestIsService;
   const stateEvents = hideService
@@ -1442,8 +1451,20 @@ export function buildThreadTimelineTurnDetailsFromEvents(
   args: BuildThreadTimelineTurnDetailsFromEventsArgs,
 ): ThreadTimelineTurnDetailsFromEventsResult {
   const service = classifyServiceTurns(args.events);
-  if (service.turnIds.has(args.options.turnId))
-    return { kind: "matched", rows: [] };
+  if (service.turnIds.has(args.options.turnId)) {
+    const replySeq =
+      args.serviceFinalReplies?.get(args.options.turnId)?.replySeq ?? null;
+    return {
+      kind: "matched",
+      rows:
+        replySeq === null
+          ? []
+          : selectServiceFinalReplyRows(
+              buildServiceTurnDetailsRows(args),
+              replySeq,
+            ),
+    };
+  }
   const projection = buildEventProjectionEntries(args.events, {
     includeDiagnosticOperations: args.options.includeDiagnosticOperations,
     providerDisplayName: args.options.providerDisplayName,
@@ -1493,4 +1514,26 @@ export function buildThreadTimelineTurnDetailsFromEvents(
       (row) => !isRootOwnedHumanSteerRow(row),
     ),
   };
+}
+
+function buildServiceTurnDetailsRows(
+  args: BuildThreadTimelineTurnDetailsFromEventsArgs,
+): TimelineRow[] {
+  return buildTimelineRows(
+    buildEventProjectionEntries(args.events, {
+      includeDiagnosticOperations: args.options.includeDiagnosticOperations,
+      providerDisplayName: args.options.providerDisplayName,
+      threadStatus: args.options.threadStatus,
+      threadName: args.options.threadName,
+      turnMessageDetail: "full",
+    }),
+    {
+      completedTurnDisplay: "flat",
+      includeNestedRows: false,
+      omitSettledDelegationChildRows: false,
+      rowIdPrefix: ROOT_TIMELINE_ROW_ID_PREFIX,
+      summarizeShellCommands: args.options.summarizeShellCommands,
+      workspaceRoot: args.options.workspaceRoot,
+    },
+  );
 }

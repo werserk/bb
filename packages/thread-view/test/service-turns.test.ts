@@ -1,3 +1,4 @@
+import { formatThreadTimelineText } from "../src/format-timeline-text.js";
 import { describe, expect, it } from "vitest";
 import type { ThreadEventRow } from "@bb/domain";
 import {
@@ -6,6 +7,7 @@ import {
 } from "./timeline-test-harness.js";
 import { EMPTY_ACCEPTED_CLIENT_REQUEST_CONTEXT } from "../src/accepted-client-request-context.js";
 import { buildThreadTimelineFromEvents } from "../src/build-thread-timeline.js";
+import { resolveServiceFinalRepliesFromEvents } from "../src/service-final-reply.js";
 
 const options = {
   completedTurnDisplay: "collapse",
@@ -426,3 +428,143 @@ it.each(["pending", "rejected", "accepted"] as const)(
       });
   },
 );
+
+describe("service final reply projection", () => {
+  function replyTimeline(
+    events: ThreadEventRow[],
+    overrides: {
+      completedTurnDisplay?: "collapse" | "flat";
+      includeNestedRows?: boolean;
+      withReplies?: boolean;
+    } = {},
+  ) {
+    const decoded = fromRows(events);
+    return buildThreadTimelineFromEvents({
+      acceptedClientRequestContext: EMPTY_ACCEPTED_CLIENT_REQUEST_CONTEXT,
+      contextWindowEvents: [],
+      events: decoded,
+      options: {
+        ...options,
+        threadStatus: "idle",
+        completedTurnDisplay: overrides.completedTurnDisplay ?? "collapse",
+        includeNestedRows: overrides.includeNestedRows ?? false,
+      },
+      ...(overrides.withReplies === false
+        ? {}
+        : {
+            serviceFinalReplies: resolveServiceFinalRepliesFromEvents(decoded),
+          }),
+    }).rows;
+  }
+  function answeredTurn() {
+    const { e, rows } = fixture("direction-result");
+    return [
+      ...rows,
+      e.toolCallStarted({ itemId: "t1", arguments: {} }),
+      e.toolCallCompleted({ itemId: "t1", arguments: {} }),
+      e.assistantCompleted({ text: "Release is blocked on your card" }),
+      e.turnCompleted(),
+    ];
+  }
+
+  it.each([
+    ["collapse", false],
+    ["flat", false],
+    ["collapse", true],
+    ["flat", true],
+  ] as const)(
+    "keeps only the named reply row, marked (%s, nested rows %s)",
+    (completedTurnDisplay, includeNestedRows) => {
+      const rows = replyTimeline(answeredTurn(), {
+        completedTurnDisplay,
+        includeNestedRows,
+      });
+      expect(rows).toEqual([
+        expect.objectContaining({
+          kind: "conversation",
+          role: "assistant",
+          text: "Release is blocked on your card",
+          serviceReply: true,
+        }),
+      ]);
+    },
+  );
+
+  it("formats a marked reply under a Post header in CLI text", () => {
+    const text = formatThreadTimelineText(replyTimeline(answeredTurn()), {
+      color: false,
+      verbose: false,
+    });
+    expect(text).toContain("Release is blocked on your card");
+    expect(text).toMatch(/── Post\b/);
+    expect(text).not.toContain("Assistant");
+  });
+
+  it("without an entry the turn is projected as before", () => {
+    expect(replyTimeline(answeredTurn(), { withReplies: false })).toEqual([]);
+  });
+
+  it("hides subagent text and keeps the top-level reply", () => {
+    const { e, rows } = fixture("direction-result");
+    const result = replyTimeline(
+      [
+        ...rows,
+        e.delegationStarted({ itemId: "d1", childRef: "thr_c", label: "c" }),
+        e.assistantCompleted({ text: "child prose", parentToolCallId: "d1" }),
+        e.delegationCompleted({ itemId: "d1", childRef: "thr_c", label: "c" }),
+        e.assistantCompleted({ text: "Top-level reply" }),
+        e.turnCompleted(),
+      ],
+      { includeNestedRows: true },
+    );
+    expect(result).toEqual([
+      expect.objectContaining({ text: "Top-level reply", serviceReply: true }),
+    ]);
+  });
+
+  function rejectedSteerTurn(finalText: string) {
+    const { e, request } = fixture("direction-result");
+    const steer = e.clientTurnRequested({
+      text: "Owner steer",
+      initiator: "user",
+      target: { kind: "steer", expectedTurnId: "turn-1" },
+    });
+    return [
+      request,
+      e.turnStarted(),
+      e.inputAccepted({ clientRequestId: request.data.requestId }),
+      steer,
+      e.clientTurnRejected({ requestId: steer.data.requestId }),
+      e.toolCallStarted({ itemId: "t1", arguments: {} }),
+      e.toolCallCompleted({ itemId: "t1", arguments: {} }),
+      e.assistantCompleted({ text: "intermediate text" }),
+      e.toolCallStarted({ itemId: "t2", arguments: {} }),
+      e.toolCallCompleted({ itemId: "t2", arguments: {} }),
+      e.assistantCompleted({ text: finalText }),
+      e.turnCompleted(),
+    ];
+  }
+
+  it("rejected steer, empty final: the turn stays hidden and the steer input stays visible", () => {
+    const rows = replyTimeline(rejectedSteerTurn(""));
+    expect(rows).toEqual([
+      expect.objectContaining({
+        kind: "conversation",
+        role: "user",
+        text: "Owner steer",
+      }),
+    ]);
+  });
+
+  it("rejected steer, non-empty final: only the reply and the steer input are visible", () => {
+    const rows = replyTimeline(rejectedSteerTurn("Final reply"));
+    expect(rows).toEqual([
+      expect.objectContaining({ role: "user", text: "Owner steer" }),
+      expect.objectContaining({
+        role: "assistant",
+        text: "Final reply",
+        serviceReply: true,
+      }),
+    ]);
+  });
+});

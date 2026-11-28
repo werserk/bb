@@ -1,4 +1,16 @@
 export { classifyServiceTurns } from "./service-turn-projection.js";
+export {
+  SERVICE_FINAL_REPLY_EVENT_MAX_CHARS,
+  SERVICE_FINAL_REPLY_REASONS,
+  resolveServiceFinalRepliesFromEvents,
+  resolveServiceFinalReply,
+  serviceFinalReplyEventText,
+  serviceFinalReplyTurnInputsFromEvents,
+  type ServiceFinalReplies,
+  type ServiceFinalReply,
+  type ServiceFinalReplyResolution,
+  type ServiceFinalReplyTurnInput,
+} from "./service-final-reply.js";
 export { formatThreadTimelineText } from "./format-timeline-text.js";
 export { parseAgentMessageEnvelope } from "./agent-message-envelope.js";
 export type { ThreadTimelineTextFormat } from "./format-timeline-text.js";
@@ -103,8 +115,10 @@ export {
 export { collapseBackgroundTurns } from "./background-turns.js";
 export {
   isOwnerPostRow,
+  isServiceReplyRow,
   ownerPostText,
   type TimelineOwnerPostRow,
+  type TimelineServiceReplyRow,
 } from "./owner-post.js";
 export type {
   CollapseBackgroundTurnsOptions,
