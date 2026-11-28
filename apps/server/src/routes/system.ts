@@ -102,6 +102,7 @@ import {
   configChanged,
   notifyConfigChangedIfChanged,
 } from "../services/system/config-change.js";
+import { SERVICE_TURN_CAPABILITIES } from "../services/threads/service-turn-capabilities.js";
 
 const LEADING_ENVIRONMENT_PROVIDER_IDS: readonly string[] = [
   "project-checkout",
@@ -165,7 +166,7 @@ export function registerSystemRoutes(
     context.json({ pendingSendOverlay: { version: 1 } }),
   );
   app.get("/capabilities/service-turns", (context) =>
-    context.json({ serviceTurns: { version: 1 } }),
+    context.json(SERVICE_TURN_CAPABILITIES),
   );
 
   const themeRoot = resolveThemeRootPath(deps.config.dataDir);

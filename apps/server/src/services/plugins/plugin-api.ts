@@ -169,6 +169,7 @@ export type {
   PluginThreadEventName,
   PluginThreadEventPayloads,
 } from "@get-bb/plugin-sdk";
+import { SERVICE_TURN_CAPABILITIES } from "../threads/service-turn-capabilities.js";
 
 export class PluginContextStaleError extends Error {
   constructor(readonly pluginId: string) {
@@ -1499,7 +1500,7 @@ export function createPluginApi(options: {
     },
     experimental_serviceTurnCapabilities() {
       assertLive();
-      return { serviceTurns: { version: 1 } };
+      return SERVICE_TURN_CAPABILITIES;
     },
     experimental_childNoticeCapabilities() {
       assertLive();

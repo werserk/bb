@@ -3,6 +3,7 @@ import { EVENTS_COST_CASES } from "./events-cases.js";
 import { HOSTS_ENVIRONMENTS_COST_GROUP } from "./hosts-environments-cases.js";
 import { PLUGINS_COST_GROUP } from "./plugins-cases.js";
 import { QUEUED_THREAD_MESSAGES_COST_CASES } from "./queued-thread-messages-cases.js";
+import { SERVICE_FINAL_REPLY_COST_CASES } from "./service-final-reply-cases.js";
 import { SETTINGS_MAINTENANCE_COST_GROUP } from "./settings-maintenance-cases.js";
 import { THREADS_COST_GROUP } from "./threads-cases.js";
 
@@ -10,7 +11,7 @@ const ALL_GROUPS: readonly RegisteredCostGroup[] = [
   registerCostGroup({
     name: "events",
     seed: () => undefined,
-    cases: EVENTS_COST_CASES,
+    cases: [...EVENTS_COST_CASES, ...SERVICE_FINAL_REPLY_COST_CASES],
   }),
   registerCostGroup({
     name: "queued-thread-messages",

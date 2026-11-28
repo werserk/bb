@@ -30,3 +30,19 @@ export function isOwnerPostRow(
     ownerPostText(row) !== null
   );
 }
+
+/** The final reply of a hidden service turn, which core presents as a post. */
+export type TimelineServiceReplyRow = Extract<
+  ThreadTimelineViewRow,
+  { kind: "conversation"; role: "assistant" }
+> & { serviceReply: true };
+
+export function isServiceReplyRow(
+  row: ThreadTimelineViewRow,
+): row is TimelineServiceReplyRow {
+  return (
+    row.kind === "conversation" &&
+    row.role === "assistant" &&
+    row.serviceReply === true
+  );
+}

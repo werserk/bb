@@ -1,5 +1,6 @@
 import {
   GIT_PLUGIN_ID,
+  buildThreadEvent,
   getThreadEventScopeTurnId,
   type WorkspaceDiffTarget,
   resolveEnvironmentMergeBaseBranch,
@@ -18,6 +19,7 @@ import { prependOlderTimelineRows } from "@bb/client-core";
 import { Command, Option } from "commander";
 import {
   formatThreadTimelineText,
+  resolveServiceFinalRepliesFromEvents,
   type ThreadTimelineTextFormat,
 } from "@bb/thread-view";
 import { BbHttpError, type BbSdk } from "@bb/sdk";
@@ -903,6 +905,20 @@ function resolveThreadTimelineTextFormat(
   return "minimal";
 }
 
+/**
+ * The final replies the owner sees, from the full log. A row this CLI cannot
+ * parse (a newer server's event) leaves every service turn hidden, as before.
+ */
+function resolveVisibleServiceFinalReplies(rows: readonly ThreadEventRow[]) {
+  let events;
+  try {
+    events = rows.map((row) => ({ event: buildThreadEvent(row), meta: row }));
+  } catch {
+    return new Map<string, { replySeq: number | null; text: string | null }>();
+  }
+  return resolveServiceFinalRepliesFromEvents(events);
+}
+
 async function visibleThreadOutput(
   sdk: BbSdk,
   threadId: string,
@@ -919,14 +935,34 @@ async function visibleThreadOutput(
         serviceTurns.set(turnId, serviceRequests.has(row.data.clientRequestId));
     }
   }
+  // A qualifying service turn shows only its final reply, as every owner
+  // surface does; its requests leave the previous visible output in place.
+  const replies = resolveVisibleServiceFinalReplies(rows);
+  const replyRequests = new Set<string>();
+  for (const row of rows) {
+    if (row.type !== "turn/input/accepted") continue;
+    const turnId = getThreadEventScopeTurnId(row.scope);
+    if (turnId !== undefined && replies.has(turnId))
+      replyRequests.add(row.data.clientRequestId);
+  }
+  const replyTexts = new Map<number, string>();
+  for (const { replySeq, text } of replies.values())
+    if (replySeq !== null && text !== null) replyTexts.set(replySeq, text);
   let hidden = false;
   let output: string | null = null;
   for (const row of rows) {
+    const reply = replyTexts.get(row.seq);
+    if (reply !== undefined) {
+      output = reply;
+      continue;
+    }
     if (row.type === "client/turn/requested") {
+      if (replyRequests.has(row.data.requestId)) continue;
       hidden = Boolean(row.data.serviceTurn);
       output = null;
     }
     const turnId = getThreadEventScopeTurnId(row.scope);
+    if (turnId !== undefined && replies.has(turnId)) continue;
     const service =
       turnId === undefined ? hidden : (serviceTurns.get(turnId) ?? hidden);
     if (

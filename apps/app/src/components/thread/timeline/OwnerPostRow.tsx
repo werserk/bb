@@ -1,15 +1,20 @@
-import type { TimelineOwnerPostRow } from "@bb/thread-view";
+import type {
+  TimelineOwnerPostRow,
+  TimelineServiceReplyRow,
+} from "@bb/thread-view";
 import { ownerPostText } from "@bb/thread-view";
 import { ThreadMentionCardsContext } from "@/components/thread/ThreadMentionCard.js";
 import { ConversationMessageContent } from "./ConversationMessageContent.js";
 
 interface OwnerPostRowProps {
   projectId: string | undefined;
-  row: TimelineOwnerPostRow;
+  row: TimelineOwnerPostRow | TimelineServiceReplyRow;
 }
 
 export function OwnerPostRow({ projectId, row }: OwnerPostRowProps) {
-  const pending = row.status === "pending";
+  const pending = row.kind === "work" && row.status === "pending";
+  const text =
+    row.kind === "conversation" ? row.text : (ownerPostText(row) ?? "");
   return (
     <div data-owner-post={pending ? "pending" : "completed"}>
       <div className="flex items-center gap-2 px-2 pb-1 text-xs text-muted-foreground">
@@ -30,7 +35,7 @@ export function OwnerPostRow({ projectId, row }: OwnerPostRowProps) {
           role="assistant"
           showActions={false}
           streaming={false}
-          text={ownerPostText(row) ?? ""}
+          text={text}
           threadId={row.threadId}
           timestamp={row.startedAt}
           turnId={row.turnId}

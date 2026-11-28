@@ -2229,7 +2229,15 @@ export interface PluginExperimentalThreads {
     handler: PluginPreCompletionHandler | null,
   ): void;
 
-  experimental_serviceTurnCapabilities(): { serviceTurns: { version: 1 } };
+  /**
+   * `finalReply` is present when this server shows the final reply of a
+   * completed hidden `direction-result` service turn to the owner as a post and
+   * raises attention once per turn. Older servers omit it; treat a missing
+   * field or an unknown version as "final replies are hidden".
+   */
+  experimental_serviceTurnCapabilities(): {
+    serviceTurns: { version: 1; finalReply?: { version: 1 } };
+  };
   /**
    * Present when this server sends a native parent notice for a child thread
    * spawned with `parentNotifications: "auto"` (held while background work

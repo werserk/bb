@@ -141,6 +141,8 @@ export const timelineAssistantConversationRowSchema =
   timelineConversationRowBaseSchema.extend({
     role: z.literal("assistant"),
     turnRequest: z.null(),
+    /** The final reply of a hidden service turn, presented as a post. */
+    serviceReply: z.literal(true).optional(),
   });
 
 export const timelineConversationRowSchema = z.discriminatedUnion("role", [

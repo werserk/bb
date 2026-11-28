@@ -46,3 +46,4 @@ export { listPlanStalenessEventRows } from "./plan-staleness.js";
 export * from "./question-resolution-events.js";
 export { parseStoredQueuedMessagePayload } from "./queued-message-payload.js";
 export * from "./thread-send-intakes.js";
+export * from "./service-final-reply.js";

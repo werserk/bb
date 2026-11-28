@@ -1,5 +1,9 @@
 import { listStoredServiceTurnContextRows } from "@bb/db";
 import {
+  loadServiceFinalReplies,
+  turnIdsOfEvents,
+} from "./service-final-replies.js";
+import {
   projectConversationOutlineIncrementally,
   type ConversationOutlineSelection,
 } from "./conversation-outline-cache.js";
@@ -1712,18 +1716,25 @@ function buildThreadTimelineInternal(
     const { rows: timelineRows, ...summary } = measureThreadTimelineStage(
       profile,
       "thread-view-rows",
-      () =>
-        buildThreadTimelineFromProjection({
+      () => {
+        const serviceTurnContextEvents = listStoredServiceTurnContextRows(
+          db,
+          thread.id,
+        ).map((row) => withRowMeta(row, decodeStoredEventRowCached(db, row)));
+        return buildThreadTimelineFromProjection({
           acceptedClientRequestContext,
           contextWindowEvents: [],
           events: decodedEvents,
           options: timelineOptions,
           projection: eventProjection,
-          serviceTurnContextEvents: listStoredServiceTurnContextRows(
-            db,
-            thread.id,
-          ).map((row) => withRowMeta(row, decodeStoredEventRowCached(db, row))),
-        }),
+          serviceTurnContextEvents,
+          serviceFinalReplies: loadServiceFinalReplies(db, {
+            threadId: thread.id,
+            contextEvents: serviceTurnContextEvents,
+            turnIds: turnIdsOfEvents(decodedEvents),
+          }),
+        });
+      },
     );
     const projection: TimelineProjection = {
       compactedEventCount: decodedEvents.length,
@@ -1978,7 +1989,7 @@ interface LoadThreadConversationOutlineOptions extends BuildThreadConversationOu
 }
 
 const CONVERSATION_OUTLINE_PREVIEW_MAX_LENGTH = 200;
-const CONVERSATION_OUTLINE_PROJECTION_VERSION = 2;
+const CONVERSATION_OUTLINE_PROJECTION_VERSION = 3;
 const conversationOutlineItemsSchema =
   threadConversationOutlineItemSchema.array();
 
@@ -2079,14 +2090,20 @@ function buildThreadConversationRows(
         (row) => toThreadEventWithMeta(row),
       ),
     };
+    const serviceTurnContextEvents = listStoredServiceTurnContextRows(
+      db,
+      thread.id,
+    ).map(toThreadEventWithMeta);
     const timeline = buildThreadTimelineFromEvents({
       acceptedClientRequestContext,
       contextWindowEvents: [],
       events: decodedEvents,
-      serviceTurnContextEvents: listStoredServiceTurnContextRows(
-        db,
-        thread.id,
-      ).map(toThreadEventWithMeta),
+      serviceTurnContextEvents,
+      serviceFinalReplies: loadServiceFinalReplies(db, {
+        threadId: thread.id,
+        contextEvents: serviceTurnContextEvents,
+        turnIds: turnIdsOfEvents(decodedRawEvents),
+      }),
       options: {
         completedTurnDisplay: options.completedTurnDisplay,
         includeService: options.includeService,
@@ -2150,14 +2167,20 @@ function selectThreadConversationOutline(
   return {
     events: decodedRawEvents,
     project: () => {
+      const serviceTurnContextEvents = listStoredServiceTurnContextRows(
+        db,
+        thread.id,
+      ).map(toThreadEventWithMeta);
       const timeline = buildThreadTimelineFromEvents({
         acceptedClientRequestContext,
         contextWindowEvents: [],
         events: decodedEvents,
-        serviceTurnContextEvents: listStoredServiceTurnContextRows(
-          db,
-          thread.id,
-        ).map(toThreadEventWithMeta),
+        serviceTurnContextEvents,
+        serviceFinalReplies: loadServiceFinalReplies(db, {
+          threadId: thread.id,
+          contextEvents: serviceTurnContextEvents,
+          turnIds: turnIdsOfEvents(decodedRawEvents),
+        }),
         options: {
           completedTurnDisplay: options.completedTurnDisplay,
           includeNestedRows: false,
@@ -2680,14 +2703,23 @@ function projectTimelineTurnSummaryDetails(
     THREAD_TIMELINE_EVENT_DATA_BYTE_LIMIT
       ? hydratedEventRows
       : eventRowsWithBackgroundTaskState;
+  const serviceTurnContextRows = listStoredServiceTurnContextRows(
+    db,
+    thread.id,
+  );
   const projectionEvents = mergeStoredEventRowsById([
     ...projectionEventRows,
-    ...listStoredServiceTurnContextRows(db, thread.id),
+    ...serviceTurnContextRows,
   ])
     .filter((row) => row.sequence <= snapshot.maxSeq)
     .map((row) => toThreadEventWithMeta(row));
   const children = buildThreadTimelineTurnDetailsFromEvents({
     events: projectionEvents,
+    serviceFinalReplies: loadServiceFinalReplies(db, {
+      threadId: thread.id,
+      contextEvents: serviceTurnContextRows.map(toThreadEventWithMeta),
+      turnIds: new Set([options.turnId]),
+    }),
     options: {
       completedTurnDisplay: options.completedTurnDisplay,
       includeDiagnosticOperations,

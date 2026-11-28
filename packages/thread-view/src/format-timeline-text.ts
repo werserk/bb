@@ -388,6 +388,13 @@ function formatConversationRequestLabel(
   return "steer";
 }
 
+function conversationHeader(
+  row: Extract<ThreadTimelineViewRow, { kind: "conversation" }>,
+): string {
+  if (row.role === "user") return "User";
+  return row.serviceReply === true ? "Post" : "Assistant";
+}
+
 function formatRow(
   row: ThreadTimelineViewRow,
   context: TimelineTextFormatContext,
@@ -395,7 +402,7 @@ function formatRow(
   switch (row.kind) {
     case "conversation":
       return [
-        rowHeader(row.role === "user" ? "User" : "Assistant", context),
+        rowHeader(conversationHeader(row), context),
         row.text,
         formatConversationRequestLabel(row),
       ]

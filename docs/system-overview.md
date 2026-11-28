@@ -256,6 +256,23 @@ alongside the timer. In-flight reasoning whose item started in the hidden
 service range stays hidden across an owner steer, including after acceptance.
 Completed service history stays hidden; owner replies after a steer stay visible.
 
+One exception shows the coordinator's answer to a report. A turn whose accepted
+requests are all hidden `direction-result` requests and that completed shows its
+final reply as a post: the last ended top-level agent message, non-empty and not
+a question, followed only by messages, reasoning or user input, with every item
+of the turn ended, and not the exact text of a successful owner post of the same
+turn (`packages/domain/src/service-final-reply.ts`). The rest of such a turn is
+hidden by turn membership. The server resolves each turn once from its whole
+stored log up to its first `turn/completed`, never from the loaded window, so
+the window, every page cut, turn details, the outline (projection version 3),
+`messages/:seq` and `bb thread output` agree; the row carries
+`serviceReply: true` and renders with owner-post chrome. Attention is raised in
+the ingest transaction that stores the turn's first completion; after commit the
+server notifies and emits one `experimental_thread.ownerPost` with the reply cut
+to 4,000 characters. A repeated or redelivered completion raises nothing, and a
+failed emit is logged and not retried. Plugins learn of this from
+`experimental_serviceTurnCapabilities().serviceTurns.finalReply`.
+
 ### Deferred owner steers
 
 A provider `turnBusy` rejection keeps the active turn alive. The host reports

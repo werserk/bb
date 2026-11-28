@@ -9,6 +9,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { PluginTimelineRendererProps } from "@get-bb/plugin-sdk";
 import {
   commandRow,
+  conversationRow,
   ECHO_RECEIPT_PRESENTATION,
   extensionRow,
   planStepsRow,
@@ -230,6 +231,39 @@ describe("presentation-driven timeline rows", () => {
       items.map((item) => item.getAttribute("data-plan-step-status")),
     ).toEqual(["completed", "active", "pending"]);
     expect(list.textContent).toContain("Wire the renderer");
+  });
+});
+
+describe("service final reply rows", () => {
+  it("renders a marked assistant reply with the owner-post chrome", () => {
+    const reply = {
+      ...conversationRow({ id: "reply", text: "Release is **ready**" }),
+      serviceReply: true as const,
+    };
+    const { container } = renderRows(
+      <ThreadTimelineRows
+        threadId="thr_main"
+        threadRuntimeDisplayStatus="idle"
+        timelineRows={[reply]}
+      />,
+    );
+    const post = container.querySelector("[data-owner-post]");
+    expect(post?.getAttribute("data-owner-post")).toBe("completed");
+    expect(within(post as HTMLElement).getByText("Post")).toBeTruthy();
+    expect(within(post as HTMLElement).getByText("Posted")).toBeTruthy();
+    expect(post?.querySelector("strong")?.textContent).toBe("ready");
+  });
+
+  it("renders an unmarked assistant message without the post chrome", () => {
+    const { container } = renderRows(
+      <ThreadTimelineRows
+        threadId="thr_main"
+        threadRuntimeDisplayStatus="idle"
+        timelineRows={[conversationRow({ id: "plain", text: "Plain answer" })]}
+      />,
+    );
+    expect(container.querySelector("[data-owner-post]")).toBeNull();
+    expect(screen.getByText("Plain answer")).toBeTruthy();
   });
 });
 

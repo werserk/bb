@@ -30,6 +30,7 @@ import {
   createTimelineViewRowsCache,
   findActiveLatestBundleId,
   isOwnerPostRow,
+  isServiceReplyRow,
   parseSentThreadMessage,
   workRowGlyph,
   workRowPluginGlyph,
@@ -1764,6 +1765,10 @@ function TimelineRowView({
     row.kind === "work" ? row : null,
   );
   const staticLeadingIconUrl = useLeadingIconUrlForRow(row);
+
+  if (isServiceReplyRow(row)) {
+    return <OwnerPostRow projectId={staticContext.projectId} row={row} />;
+  }
 
   if (row.kind === "conversation") {
     return (
