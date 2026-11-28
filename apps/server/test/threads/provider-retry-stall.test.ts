@@ -248,6 +248,67 @@ describe("provider retry stall", () => {
     });
   });
 
+  it("tells the parent nothing until the stop settles", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    await withTestHarness(async (harness) => {
+      const fixture = seedChild(harness, 7);
+      const erroredAt = await startTurnThatStallsOnRetry(harness, fixture);
+
+      await sweepAt(harness, erroredAt + PROVIDER_RETRY_STALL_MS + 1_000);
+      expect(getThread(harness.db, fixture.threadId)?.status).toBe("stopping");
+      vi.setSystemTime(Date.now() + 5_000);
+      await new Promise((resolve) => setTimeout(resolve, 3_000));
+      expect(parentSystemRequests(harness, fixture.parentId)).toEqual([]);
+
+      await answerStop(harness, fixture.threadId);
+      expect(getThread(harness.db, fixture.threadId)?.status).toBe("error");
+      await vi.waitFor(
+        () =>
+          expect(parentSystemRequests(harness, fixture.parentId)).toMatchObject(
+            [{ systemMessageKind: "child-failed" }],
+          ),
+        { timeout: 5_000 },
+      );
+      await new Promise((resolve) => setTimeout(resolve, 1_000));
+      const requests = parentSystemRequests(harness, fixture.parentId);
+      expect(requests).toHaveLength(1);
+      expect(JSON.stringify(requests[0]?.input)).toContain(
+        "was stopped by bb because its provider reported a retryable error (HTTP 429 stream-disconnected) and then made no progress for 8 minutes",
+      );
+    });
+  });
+
+  it("gives the parent only the completion when the turn succeeds before the stop answer", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    await withTestHarness(async (harness) => {
+      const fixture = seedChild(harness, 8);
+      const erroredAt = await startTurnThatStallsOnRetry(harness, fixture);
+
+      await sweepAt(harness, erroredAt + PROVIDER_RETRY_STALL_MS + 1_000);
+      expect(getThread(harness.db, fixture.threadId)?.status).toBe("stopping");
+      await postEvents(harness, fixture, [
+        { type: "turn/completed", status: "completed" },
+      ]);
+      await answerStop(harness, fixture.threadId);
+      expect(getThread(harness.db, fixture.threadId)?.status).toBe("idle");
+      vi.setSystemTime(Date.now() + 5_000);
+
+      await vi.waitFor(
+        () =>
+          expect(
+            parentSystemRequests(harness, fixture.parentId).length,
+          ).toBeGreaterThan(0),
+        { timeout: 5_000 },
+      );
+      await new Promise((resolve) => setTimeout(resolve, 1_000));
+      expect(
+        parentSystemRequests(harness, fixture.parentId).map(
+          (request) => request.systemMessageKind,
+        ),
+      ).toEqual(["child-completed"]);
+    });
+  });
+
   it("leaves a retry alone while the provider keeps reporting", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     await withTestHarness(async (harness) => {

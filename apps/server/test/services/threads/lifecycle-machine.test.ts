@@ -874,3 +874,135 @@ describe("lost daemons and thread starts", () => {
     expect(reported.next.status).toBe("active");
   });
 });
+
+describe("parent notices for a stop bb issued", () => {
+  function notices(effects: readonly ThreadLifecycleEffect[]) {
+    return effects.filter((effect) => effect.kind === "notify-parent");
+  }
+
+  function stalled() {
+    return step(state({ status: "active", activeTurnId: "T1" }), {
+      type: "provider-retry.stalled",
+      detail: null,
+      now: 1,
+      quietMinutes: 8,
+      reason: "HTTP 429",
+      turnId: "T1",
+    });
+  }
+
+  it("records the notice context on the stall error and tells the parent nothing yet", () => {
+    const { transition, next } = stalled();
+    expect(next.status).toBe("stopping");
+    expect(notices(transition.effects)).toEqual([]);
+    expect(transition.effects).toContainEqual(
+      expect.objectContaining({
+        kind: "append-system-error",
+        code: "provider_retry_stalled",
+        failureContext: expect.stringContaining("HTTP 429"),
+      }),
+    );
+  });
+
+  it("tells the parent once when the stop answer fails the thread", () => {
+    const answered = step(stalled().next, {
+      type: "stop.answered",
+      answer: { kind: "stopped", providerCheckpointId: null },
+      now: 2,
+    });
+    expect(answered.next.status).toBe("error");
+    expect(notices(answered.transition.effects)).toEqual([
+      {
+        kind: "notify-parent",
+        notice: expect.objectContaining({
+          turnStatus: "failed",
+          contextFromStopError: true,
+        }),
+      },
+    ]);
+  });
+
+  it("tells the parent once when the interrupted turn ends first, and not again on the stop answer", () => {
+    const completed = step(
+      stalled().next,
+      { type: "turn.completed", turnId: "T1", status: "interrupted" },
+      { activeTurnId: null },
+    );
+    expect(completed.next.status).toBe("error");
+    expect(notices(completed.transition.effects)).toHaveLength(1);
+    const answered = step(completed.next, {
+      type: "stop.answered",
+      answer: { kind: "stopped", providerCheckpointId: null },
+      now: 2,
+    });
+    expect(notices(answered.transition.effects)).toEqual([]);
+  });
+
+  it.each(["completed", "failed"] as const)(
+    "leaves a turn that ends %s before the stop answer to its own turn-end notice",
+    (status) => {
+      const completed = step(
+        stalled().next,
+        { type: "turn.completed", turnId: "T1", status },
+        { activeTurnId: null },
+      );
+      expect(completed.next.status).toBe(
+        status === "completed" ? "idle" : "error",
+      );
+      expect(notices(completed.transition.effects)).toEqual([]);
+      expect(completed.transition.effects).toContainEqual(
+        expect.objectContaining({ kind: "turn-ended", disposition: "applied" }),
+      );
+      const answered = step(completed.next, {
+        type: "stop.answered",
+        answer: { kind: "stopped", providerCheckpointId: null },
+        now: 2,
+      });
+      expect(notices(answered.transition.effects)).toEqual([]);
+    },
+  );
+
+  it("tells the parent once when an overdue start's stop settles after a daemon restart", () => {
+    let current = state({
+      status: "active",
+      requests: [request({ kind: "new-turn", phase: "unconfirmed" })],
+    });
+    const overdue = step(current, {
+      type: "turn-start.overdue",
+      deadlineMinutes: 5,
+      now: 1,
+    });
+    expect(notices(overdue.transition.effects)).toEqual([]);
+    ({ next: current } = step(overdue.next, {
+      type: "daemon.lost",
+      reason: "host-daemon-restarted",
+      resuming: false,
+    }));
+    const reported = step(current, {
+      type: "daemon.reported",
+      commandsPending: false,
+      eventsPending: false,
+      now: 2,
+      revivalBlocked: false,
+      running: false,
+      sameInstance: false,
+    });
+    expect(reported.next.status).toBe("error");
+    expect(notices(reported.transition.effects)).toHaveLength(1);
+  });
+
+  it("sends no stop-failure notice for a manual stop", () => {
+    const requested = step(state({ status: "active", activeTurnId: "T1" }), {
+      type: "stop.requested",
+      reason: "manual-stop",
+      now: 1,
+    });
+    const answered = step(requested.next, {
+      type: "stop.answered",
+      answer: { kind: "stopped", providerCheckpointId: null },
+      now: 2,
+    });
+    expect(answered.next.status).toBe("idle");
+    expect(notices(answered.transition.effects)).toEqual([]);
+  });
+});

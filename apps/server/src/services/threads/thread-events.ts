@@ -146,6 +146,7 @@ interface AppendSystemErrorEventArgs {
   code: string;
   detail?: string;
   environmentId?: string | null;
+  failureContext?: string;
   message: string;
   scope: ThreadEventScope;
   threadId: string;
@@ -748,12 +749,16 @@ export function appendSystemErrorEventInTransaction(
 }
 
 export function buildSystemErrorEventData(
-  args: Pick<AppendSystemErrorEventArgs, "code" | "detail" | "message">,
+  args: Pick<
+    AppendSystemErrorEventArgs,
+    "code" | "detail" | "failureContext" | "message"
+  >,
 ): SystemErrorEventData {
   return systemErrorEventDataSchema.parse({
     code: args.code,
     message: args.message,
     ...(args.detail ? { detail: args.detail } : {}),
+    ...(args.failureContext ? { failureContext: args.failureContext } : {}),
   });
 }
 

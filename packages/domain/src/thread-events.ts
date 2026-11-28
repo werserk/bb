@@ -151,6 +151,11 @@ export const systemErrorEventDataSchema = z.object({
   code: z.string().optional(),
   message: z.string(),
   detail: z.string().optional(),
+  /**
+   * Fork: how the parent notice describes the failure when this error records
+   * a stop bb issued; read when that stop settles as a failure.
+   */
+  failureContext: z.string().optional(),
 });
 export type SystemErrorEventData = z.infer<typeof systemErrorEventDataSchema>;
 

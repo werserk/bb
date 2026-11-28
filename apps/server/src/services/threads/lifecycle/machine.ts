@@ -131,7 +131,16 @@ export type ThreadLifecycleInput =
 export type ThreadLifecycleInputType = ThreadLifecycleInput["type"];
 
 export type ParentNotice =
-  | { turnStatus: "failed"; failureContext: string | null; turnId: null }
+  | {
+      turnStatus: "failed";
+      failureContext: string | null;
+      turnId: null;
+      /**
+       * Fork: take the context from the system error that recorded the stop
+       * bb issued (its `failureContext`), with `failureContext` as fallback.
+       */
+      contextFromStopError?: true;
+    }
   | {
       turnStatus: "interrupted";
       turnId: string;
@@ -165,6 +174,8 @@ export type ThreadLifecycleEffect =
       message: string;
       detail: string | null;
       turnId: string | null;
+      /** Fork: stored for the parent notice sent when bb's stop settles. */
+      failureContext?: string;
     }
   | {
       kind: "end-pending-interactions";
@@ -336,6 +347,27 @@ function moveForInterruption(
     : "run.failed";
 }
 
+/**
+ * Fork: the parent hears about a stop bb issued (a stalled retry, an overdue
+ * turn start) only once it settles as a failure. A turn that completes in the
+ * meantime reaches the parent as that completion instead, once.
+ */
+function notifyStopFailure(
+  draft: Draft,
+  reason: SystemThreadInterruptedReason,
+): void {
+  if (reason !== "provider-turn-idle") return;
+  draft.effect({
+    kind: "notify-parent",
+    notice: {
+      turnStatus: "failed",
+      failureContext: "was stopped by bb because its provider made no progress",
+      turnId: null,
+      contextFromStopError: true,
+    },
+  });
+}
+
 function interruptionFailureMessage(
   reason: RuntimeInterruptionReason,
   resumption: { resuming: boolean; heldByStop: boolean },
@@ -406,14 +438,19 @@ function applyCompletion(
   held: HeldTurnCompletion,
   disposition: "applied" | "released",
 ): void {
-  const applied = draft.move(
-    moveForCompletion(
-      held.status,
-      draft.status === "stopping" ? (draft.stop?.reason ?? null) : null,
-    ),
-  );
+  const stopReason =
+    draft.status === "stopping" ? (draft.stop?.reason ?? null) : null;
+  const applied = draft.move(moveForCompletion(held.status, stopReason));
   if (applied && draft.status === "idle") {
     draft.effect({ kind: "prune-idle" });
+  }
+  if (
+    applied &&
+    held.status === "interrupted" &&
+    stopReason !== null &&
+    draft.status === "error"
+  ) {
+    notifyStopFailure(draft, stopReason);
   }
   draft.effect({
     kind: "turn-ended",
@@ -441,6 +478,7 @@ function settleStopped(
 ): void {
   const { state } = draft;
   const recorded = draft.stop !== null;
+  let failed = false;
   if (draft.status === "active" || draft.status === "stopping") {
     if (state.activeTurnId !== null) {
       draft.effect({
@@ -449,9 +487,12 @@ function settleStopped(
         providerCheckpointId: args.providerCheckpointId,
       });
     }
-    draft.move(moveForInterruption(args.reason));
+    failed = draft.move(moveForInterruption(args.reason));
   } else if (draft.status === "starting") {
-    draft.move(moveForInterruption(args.reason));
+    failed = draft.move(moveForInterruption(args.reason));
+  }
+  if (failed && draft.status === "error" && !state.deleted) {
+    notifyStopFailure(draft, args.reason);
   }
   draft.heldCompletion = null;
   rejectUnconfirmed(draft, ["steer", "new-turn", "thread-start"]);
@@ -1104,16 +1145,9 @@ export function transitionThreadLifecycle(
         message: `The provider did not start the turn within ${input.deadlineMinutes} minutes, so bb stopped it. Send a message to try again.`,
         detail: null,
         turnId: null,
+        failureContext: `was stopped by bb because its provider did not start the turn within ${input.deadlineMinutes} minutes`,
       });
       sendStop(draft, input.now);
-      draft.effect({
-        kind: "notify-parent",
-        notice: {
-          turnStatus: "failed",
-          failureContext: `was stopped by bb because its provider did not start the turn within ${input.deadlineMinutes} minutes`,
-          turnId: null,
-        },
-      });
       break;
     case "provider-retry.stalled":
       if (
@@ -1130,16 +1164,9 @@ export function transitionThreadLifecycle(
         message: `The provider reported a retryable error (${input.reason}) and then made no progress for ${input.quietMinutes} minutes, so bb stopped the turn. Send a message to try again.`,
         detail: input.detail,
         turnId: state.activeTurnId,
+        failureContext: `was stopped by bb because its provider reported a retryable error (${input.reason}) and then made no progress for ${input.quietMinutes} minutes`,
       });
       sendStop(draft, input.now);
-      draft.effect({
-        kind: "notify-parent",
-        notice: {
-          turnStatus: "failed",
-          failureContext: `was stopped by bb because its provider reported a retryable error (${input.reason}) and then made no progress for ${input.quietMinutes} minutes`,
-          turnId: null,
-        },
-      });
       break;
     case "server.restarted":
       for (const request of [...draft.requests]) {

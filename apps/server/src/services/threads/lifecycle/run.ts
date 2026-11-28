@@ -191,6 +191,9 @@ function applyTransactionEffect(
         code: effect.code,
         message: effect.message,
         ...(effect.detail !== null ? { detail: effect.detail } : {}),
+        ...(effect.failureContext !== undefined
+          ? { failureContext: effect.failureContext }
+          : {}),
         scope:
           effect.turnId !== null ? turnScope(effect.turnId) : threadScope(),
       });

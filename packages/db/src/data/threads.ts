@@ -2473,3 +2473,34 @@ export function getStoredProviderRetryStall(
     turnId: error.turnId,
   };
 }
+
+const STOP_FAILURE_CONTEXT_SCAN_LIMIT = 8;
+
+/**
+ * Fork: the parent-notice context stored on the newest system errors of a
+ * thread (`failureContext`, set when bb stops a turn itself). Read once, when
+ * that stop settles as a failure; scans at most the 8 newest system errors.
+ */
+export function getLatestStopFailureContext(
+  db: DbQueryConnection,
+  args: { threadId: string },
+): string | null {
+  const rows = db
+    .select({ data: events.data })
+    .from(events)
+    .where(and(eq(events.threadId, args.threadId), eq(events.type, "system/error")))
+    .orderBy(desc(events.sequence))
+    .limit(STOP_FAILURE_CONTEXT_SCAN_LIMIT)
+    .all();
+  for (const row of rows) {
+    let context: unknown;
+    try {
+      context = (JSON.parse(row.data) as { failureContext?: unknown })
+        .failureContext;
+    } catch {
+      continue;
+    }
+    if (typeof context === "string" && context.length > 0) return context;
+  }
+  return null;
+}

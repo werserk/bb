@@ -1,4 +1,5 @@
 import {
+  getLatestStopFailureContext,
   getLatestThreadStopAim,
   getThread,
   hasThreadStartTurnRequest,
@@ -31,7 +32,11 @@ import {
 } from "../thread-commands.js";
 import { buildThreadStatusChangeMetadata } from "../thread-runtime-display.js";
 import { runReleasedTurnFollowUps } from "../turn-end-follow-ups.js";
-import type { ThreadLifecycleEffect, ThreadLifecycleInput } from "./machine.js";
+import type {
+  ParentNotice,
+  ThreadLifecycleEffect,
+  ThreadLifecycleInput,
+} from "./machine.js";
 import {
   environmentForThread,
   pendingInteractionStopReason,
@@ -106,6 +111,18 @@ export function sendThreadStopCommand(
   });
 }
 
+function failureContextForNotice(
+  deps: FinishDeps,
+  threadId: string,
+  notice: Extract<ParentNotice, { turnStatus: "failed" }>,
+): { failureContext?: string } {
+  const context =
+    (notice.contextFromStopError === true
+      ? getLatestStopFailureContext(deps.db, { threadId })
+      : null) ?? notice.failureContext;
+  return context !== null ? { failureContext: context } : {};
+}
+
 async function runEffect(
   deps: FinishDeps,
   outcome: ThreadLifecycleOutcome,
@@ -145,8 +162,8 @@ async function runEffect(
         parentThreadId: thread.parentThreadId,
         turnStatus: notice.turnStatus,
         turnId: notice.turnId,
-        ...(notice.turnStatus === "failed" && notice.failureContext !== null
-          ? { failureContext: notice.failureContext }
+        ...(notice.turnStatus === "failed"
+          ? failureContextForNotice(deps, threadId, notice)
           : {}),
         ...(notice.turnStatus === "interrupted"
           ? {

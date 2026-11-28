@@ -7,6 +7,7 @@ import {
 import type { DbConnection } from "../../src/connection.js";
 import {
   getStoredProviderRetryStall,
+  getLatestStopFailureContext,
   isThreadAwaitingTurnStartPastDeadline,
   listProviderRetryStallCandidates,
   listTurnStartDeadlineCandidates,
@@ -1622,6 +1623,12 @@ export const EVENTS_COST_CASES: readonly QueryCostCase[] = [
         deadline: Date.now() - 8 * 60_000,
         threadId: fixture.threadId,
       }),
+  },
+  {
+    name: `${THREADS}#getLatestStopFailureContext`,
+    prepare: markThreadAwaitingTurnStart,
+    run: (db, fixture) =>
+      getLatestStopFailureContext(db, { threadId: fixture.threadId }),
   },
   ...LIVE_TURN_COST_CASES,
 ];
