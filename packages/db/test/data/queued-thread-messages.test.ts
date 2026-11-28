@@ -24,6 +24,7 @@ import {
   setQueuedThreadMessageFailureReason,
   setQueuedThreadMessageGroupBoundary,
   updateQueuedThreadMessage,
+  isThreadQueueAutoSendPaused,
 } from "../../src/data/queued-thread-messages.js";
 import { createProject } from "../../src/data/projects.js";
 import { createThread } from "../../src/data/threads.js";
@@ -927,6 +928,48 @@ describe("queued thread messages", () => {
     expect(
       listQueuedThreadMessages(db, thread.id).map((row) => row.id),
     ).toEqual([heldBack.id]);
+  });
+
+  it("does not pause the queue for a stop bb issued itself", () => {
+    const { db, project } = setup();
+    const thread = createThread(db, noopNotifier, {
+      projectId: project.id,
+      providerId: "codex",
+      status: "idle",
+    });
+    const ordinary = createQueuedThreadMessage(db, noopNotifier, {
+      threadId: thread.id,
+      content: defaultInput,
+      model: "gpt-5",
+      reasoningLevel: "medium",
+      permissionMode: "full",
+      serviceTier: "default",
+      waitingOn: { kind: "thread-busy" },
+      sendAt: null,
+      payload: { kind: "inline" },
+      systemNotice: null,
+    });
+    insertEvents(db, noopNotifier, [
+      {
+        threadId: thread.id,
+        sequence: 1,
+        type: "system/thread/interrupted",
+        scope: threadScope(),
+        itemId: null,
+        itemKind: null,
+        parentToolCallId: null,
+        data: JSON.stringify({ reason: "manual-stop", initiator: "bb" }),
+      },
+    ]);
+
+    expect(isThreadQueueAutoSendPaused(db, thread.id)).toBe(false);
+    expect(
+      claimQueuedThreadMessageGroup(db, noopNotifier, ordinary.id, {
+        kind: "automatic",
+        isGroupEligible: () => true,
+        retryingFailure: false,
+      })?.map((row) => row.id),
+    ).toEqual([ordinary.id]);
   });
 
   it("keeps a paused thread off the idle drain when every row is an ordinary turn-end wait", () => {

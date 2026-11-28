@@ -1374,6 +1374,9 @@ function manuallyStoppedQueuePauseQuery(
         eq(interruption.type, "system/thread/interrupted"),
         sql`coalesce(json_extract(${interruption.data}, '$.serviceTurn.visibility'), '') != 'hidden'`,
         sql`json_extract(${interruption.data}, '$.reason') = 'manual-stop'`,
+        // A stop bb issued itself (machine preservation, server move) is not
+        // the owner's: it does not pause the queue.
+        sql`json_extract(${interruption.data}, '$.initiator') is null`,
         notExists(
           db
             .select({ sequence: laterInterruption.sequence })
