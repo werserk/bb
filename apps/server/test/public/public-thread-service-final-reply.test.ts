@@ -1,4 +1,6 @@
 import {
+  getLatestThreadSequence,
+  getThread,
   getThreadConversationOutlineRecord,
   upsertThreadConversationOutlineRecord,
 } from "@bb/db";
@@ -16,6 +18,7 @@ import {
   type TimelineRow,
 } from "@bb/server-contract";
 import { describe, expect, it } from "vitest";
+import { loadThreadConversationOutline } from "../../src/services/threads/timeline.js";
 import type { AppDeps } from "../../src/types.js";
 import { readJson } from "../helpers/json.js";
 import { seedEvent, seedThreadFixture } from "../helpers/seed.js";
@@ -330,17 +333,31 @@ describe("service final reply on every surface", () => {
       if (stored === null || stored === undefined)
         throw new Error("Expected a materialized outline");
       const key = JSON.parse(stored.projectionKey) as unknown[];
+      // What a version-2 core stored for this thread: the same outline
+      // without the reply, under a version-2 key.
+      const storedItems = JSON.parse(stored.itemsJson) as { preview: string }[];
       upsertThreadConversationOutlineRecord(harness.deps.db, {
         threadId: thread.id,
         projectionKey: JSON.stringify([2, ...key.slice(1)]),
-        itemsJson: "[]",
+        itemsJson: JSON.stringify(
+          storedItems.filter(
+            (item) => item.preview !== "Also: the release is ready",
+          ),
+        ),
       });
 
-      const outline = await get(
-        harness,
-        path,
-        threadConversationOutlineResponseSchema,
-      );
+      // The first read after a restart: no in-process cache, only the record.
+      const current = getThread(harness.deps.db, thread.id)!;
+      const outline = loadThreadConversationOutline(harness.deps.db, current, {
+        outlineSequence: key[2] as number,
+        ...(key[4] === null ? {} : { providerDisplayName: key[4] as string }),
+        completedTurnDisplay: key[8] as "collapse" | "flat",
+        includeClearedContextHistory: key[9] as boolean,
+        includeService: key[10] as boolean,
+        maxSeq: getLatestThreadSequence(harness.deps.db, {
+          threadId: thread.id,
+        }),
+      });
       expect(outline.items.map((item) => item.preview)).toContain(
         "Also: the release is ready",
       );
