@@ -23,4 +23,4 @@ The D3 tasks of bb-core `cabce49e88` tasks.md, with the source numbering. Sectio
 
 ## 5. Checks
 
-- [ ] 5.1 Focused package typecheck and tests; counts recorded.
+- [x] 5.1 Focused package typecheck and tests; counts recorded (log `d3-suites-02aa625.log` in the direction's thread storage; `packages/db` `test/thread-drafts-migration.test.ts` fails 2 tests on base `7f71eedc0f` too).
