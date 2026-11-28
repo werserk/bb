@@ -331,6 +331,14 @@ function interruptionErrors(
     .filter((data) => data.message.startsWith("Thread interrupted"));
 }
 
+function heldWorkErrors(harness: TestAppHarness, threadId: string): string[] {
+  return listEvents(harness.db, { threadId })
+    .filter((event) => event.type === "system/error")
+    .map((event) => JSON.parse(event.data) as { code: string; detail: string })
+    .filter((data) => data.code === "restart_held_background_work")
+    .map((data) => data.detail);
+}
+
 function interruptionErrorDetails(
   harness: TestAppHarness,
   threadId: string,
@@ -849,6 +857,70 @@ describe("resuming threads after a restart", () => {
         "Child thread updates",
         "Child thread updates",
       ]);
+    });
+  });
+
+  it("records background work a restart stopped on a held idle thread, and tells its parent once", async () => {
+    await withTestHarness(async (harness) => {
+      continueAfterRestarts(harness, true);
+      const fixture = seedHostWithProject(harness);
+      const parent = seedThread(harness.deps, {
+        environmentId: fixture.environment.id,
+        projectId: fixture.project.id,
+        status: "idle",
+      });
+      seedThreadRuntimeState(harness.deps, {
+        environmentId: fixture.environment.id,
+        inputText: "Delegate the work",
+        providerThreadId: `provider-${parent.id}`,
+        threadId: parent.id,
+      });
+      const child = seedRunningThread(harness, fixture, {
+        parentThreadId: parent.id,
+      });
+      seedManualStop(harness, fixture, child);
+      seedNextTurnRequest(harness, fixture, child, {
+        initiator: "system",
+        text: "Child thread updates",
+      });
+      seedBackgroundCommand(harness, fixture, child, {
+        command: "./after-stop.sh",
+        description: "Job started after the stop",
+        id: "task-after-stop",
+      });
+      finishTurn(harness, child.thread.id);
+
+      await restartDaemon(harness, fixture);
+      await sweepPastResume(harness);
+
+      expect(threadStatus(harness, child.thread.id)).toBe("idle");
+      expect(queue(harness, child.thread.id)).toEqual([]);
+      expect(heldWorkErrors(harness, child.thread.id)).toEqual([
+        expect.stringContaining("./after-stop.sh"),
+      ]);
+      expect(heldWorkErrors(harness, child.thread.id)[0]).toContain(
+        "Send a message to continue the thread.",
+      );
+      await vi.waitFor(
+        () =>
+          expect(
+            turnRequests(harness, parent.id).map(
+              (request) => request.initiator,
+            ),
+          ).toEqual(["user", "system"]),
+        { timeout: 10_000 },
+      );
+      const notice = requestTexts(harness, parent.id)[1];
+      expect(notice).toContain("background work");
+      finishTurn(harness, parent.id);
+
+      await restartDaemon(harness, fixture);
+      await sweepPastResume(harness);
+      await new Promise((resolve) => setTimeout(resolve, 2_500));
+      expect(heldWorkErrors(harness, child.thread.id)).toHaveLength(1);
+      expect(
+        turnRequests(harness, parent.id).map((request) => request.initiator),
+      ).toEqual(["user", "system"]);
     });
   });
 

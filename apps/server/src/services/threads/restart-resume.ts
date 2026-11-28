@@ -1,7 +1,8 @@
-import { and, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import {
   environments,
+  events as storedEvents,
   getAppSettings,
   getThread,
   getUnfinishedCommandItemData,
@@ -15,11 +16,13 @@ import {
 import {
   RESTART_RESUME_RETRY_REASON,
   threadEventBackgroundTaskItemSchema,
+  threadScope,
 } from "@bb/domain";
 import { renderTemplate } from "@bb/templates";
 import { ApiError } from "../../errors.js";
 import type { LoggedPendingInteractionWorkSessionDeps } from "../../types.js";
 import { queueChildThreadTurnNotificationBestEffort } from "./child-thread-notifications.js";
+import { appendSystemErrorEvent } from "./thread-events.js";
 import { isParentNotifiableChildThread } from "./thread-parent.js";
 import {
   loadFailedTurn,
@@ -35,6 +38,12 @@ const RESTART_RESUME_DELAY_MS = 5_000;
 const MAX_RESTART_RESUME_ATTEMPT = 4;
 const MAX_NAMED_COMMAND_CHARS = 200;
 const MAX_NAMED_JOBS = 10;
+/**
+ * Fork: the system error that records background work a restart stopped on
+ * an idle thread the stop guard holds; it also marks how far that work was
+ * recorded, so a later restart does not record it again.
+ */
+const HELD_BACKGROUND_WORK_CODE = "restart_held_background_work";
 
 const commandItemDataSchema = z.object({
   item: z.object({ command: z.string().min(1) }),
@@ -202,11 +211,16 @@ function withinResumeLimit(
 export function planRestartResumes(
   deps: RestartResumeDeps,
   args: { hostId: string; ownerStoppedSinceMs: number },
-): { continuations: Map<string, string>; heldByStop: Set<string> } {
+): {
+  continuations: Map<string, string>;
+  heldByStop: Set<string>;
+  heldBackgroundWork: Map<string, string[]>;
+} {
   const continuations = new Map<string, string>();
   const heldByStop = new Set<string>();
+  const heldBackgroundWork = new Map<string, string[]>();
   if (!getAppSettings(deps.db).resumeThreadsAfterRestart) {
-    return { continuations, heldByStop };
+    return { continuations, heldByStop, heldBackgroundWork };
   }
   const openRowsByThread = groupRowsByThread(
     listOpenBackgroundTaskItemRowsForHost(deps.db, { hostId: args.hostId }).map(
@@ -257,6 +271,22 @@ export function planRestartResumes(
     }
     if (isRetryHeldByStop(deps.db, { threadId: id, failed: turn })) {
       heldByStop.add(id);
+      if (status === "idle") {
+        const recordedThrough = Math.max(
+          turn.requestSequence,
+          lastHeldBackgroundWorkRecord(deps.db, id) ?? 0,
+        );
+        const jobs = nameStoppedBackgroundJobs(deps.db, {
+          rows: [
+            ...openRows,
+            ...ownerStoppedRows.filter(
+              (row) => row.sequence !== null && row.sequence > recordedThrough,
+            ),
+          ],
+          threadId: id,
+        });
+        if (jobs.length > 0) heldBackgroundWork.set(id, jobs);
+      }
       deps.logger.info(
         { requestId: turn.request.requestId, threadId: id },
         "Not resuming a turn bb started after the thread was stopped",
@@ -294,7 +324,64 @@ export function planRestartResumes(
       }),
     );
   }
-  return { continuations, heldByStop };
+  return { continuations, heldByStop, heldBackgroundWork };
+}
+
+function lastHeldBackgroundWorkRecord(
+  db: DbConnection,
+  threadId: string,
+): number | null {
+  const row = db
+    .select({ sequence: storedEvents.sequence })
+    .from(storedEvents)
+    .where(
+      and(
+        eq(storedEvents.threadId, threadId),
+        eq(storedEvents.type, "system/error"),
+        sql`json_extract(${storedEvents.data}, '$.code') = ${HELD_BACKGROUND_WORK_CODE}`,
+      ),
+    )
+    .orderBy(desc(storedEvents.sequence))
+    .limit(1)
+    .get();
+  return row?.sequence ?? null;
+}
+
+/**
+ * Fork: an idle thread the stop guard holds is not woken to hear that a
+ * restart stopped its background work, so the loss is recorded where the
+ * owner and the parent see it: a system error naming the work, and one
+ * interrupted notice to the parent. The thread stays idle.
+ */
+export async function recordHeldBackgroundWork(
+  deps: RestartResumeDeps,
+  work: ReadonlyMap<string, readonly string[]>,
+): Promise<void> {
+  for (const [threadId, jobs] of work) {
+    const thread = getThread(deps.db, threadId);
+    if (thread === null) {
+      continue;
+    }
+    appendSystemErrorEvent(deps, {
+      threadId,
+      environmentId: thread.environmentId,
+      scope: threadScope(),
+      code: HELD_BACKGROUND_WORK_CODE,
+      message: "bb restarted and stopped background work",
+      detail: `${namedJobs("bb started this background work after the thread was stopped, so it is not resumed", jobs)}Send a message to continue the thread.`,
+    });
+    if (isParentNotifiableChildThread(thread, "interrupted")) {
+      await queueChildThreadTurnNotificationBestEffort(deps, {
+        childThread: thread,
+        parentThreadId: thread.parentThreadId,
+        turnStatus: "interrupted",
+        turnId: null,
+        failureContext:
+          "was idle, but a bb restart stopped background work it started after it was stopped; it is not resumed until it gets a message",
+        interruption: { reason: "host-daemon-restarted" },
+      });
+    }
+  }
 }
 
 export async function queueRestartResumes(

@@ -29,6 +29,7 @@ import { reconcileDaemonReportedOpenWork } from "../services/threads/open-work-r
 import {
   planRestartResumes,
   queueRestartResumes,
+  recordHeldBackgroundWork,
 } from "../services/threads/restart-resume.js";
 import { interruptEnvironmentProvisioningForHost } from "../services/environments/environment-engine.js";
 
@@ -118,10 +119,11 @@ export async function handleHostSessionOpened(
   }
 
   if (replacedSession && !sameDaemonInstance) {
-    const { continuations, heldByStop } = planRestartResumes(deps, {
-      hostId: args.hostId,
-      ownerStoppedSinceMs: replacedSession.createdAt,
-    });
+    const { continuations, heldByStop, heldBackgroundWork } =
+      planRestartResumes(deps, {
+        hostId: args.hostId,
+        ownerStoppedSinceMs: replacedSession.createdAt,
+      });
     interruptEnvironmentProvisioningForHost(deps, {
       hostId: args.hostId,
       reason: DAEMON_RESTARTED_ENVIRONMENT_PROVISIONING_REASON,
@@ -145,6 +147,7 @@ export async function handleHostSessionOpened(
       continuations,
       interrupted: interrupted.threads,
     });
+    await recordHeldBackgroundWork(deps, heldBackgroundWork);
   }
 
   await reconcileDaemonReportedThreads(deps, {

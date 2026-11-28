@@ -498,7 +498,9 @@ Resume interrupted threads after a restart is available in Settings → General 
   thread was stopped, such as a batch of child updates the agent had already
   received, is not resumed, and `bb thread retry` refuses it
   (`stopped_before_turn`) until the user or an agent sends the thread a
-  message; one the provider never accepted is resent. A child thread that resumes does not notify its parent
+  message; one the provider never accepted is resent. When such a thread was idle and the restart stopped background work it
+  had started, bb is not woken to tell the agent; it writes a system error
+  naming that work instead, tells the parent once, and leaves the thread idle. A child thread that resumes does not notify its parent
   that it was interrupted; the parent hears when the child finishes.
   `bb thread wait` keeps waiting on a thread whose resume is queued.
   Updating bb counts as a restart, so threads that Update now (or
@@ -1737,7 +1739,6 @@ The optional Prompt Suggestion plugin (formerly Autosay) starts disabled with no
 ## AI Gateway
 
 The optional AI Gateway plugin exposes BB's supported text models to OpenAI Chat Completions clients through its plugin HTTP Base URL. Use its native settings page for readiness, model IDs and connection instructions; use the ordinary per-plugin HTTP token as the API key. Credentials for upstream providers are not exposed to consumers. The initial API supports non-streaming text requests; unsupported operations fail explicitly. See `plugins/ai-gateway/skills/ai-gateway/SKILL.md` for configuration, exact supported fields and CLI commands.
-
 
 ### Companion preparation
 
