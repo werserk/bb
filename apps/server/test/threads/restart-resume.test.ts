@@ -418,6 +418,7 @@ function seedManualStop(
   harness: TestAppHarness,
   fixture: HostFixture,
   running: ReturnType<typeof seedRunningThread>,
+  args: { initiator?: "bb" } = {},
 ) {
   seedEvent(harness.deps, {
     threadId: running.thread.id,
@@ -427,7 +428,10 @@ function seedManualStop(
       getLatestThreadSequence(harness.db, { threadId: running.thread.id }) + 1,
     type: "system/thread/interrupted",
     scope: threadScope(),
-    data: { reason: "manual-stop" },
+    data: {
+      reason: "manual-stop",
+      ...(args.initiator !== undefined ? { initiator: args.initiator } : {}),
+    },
   });
   setThreadStatus(harness, running.thread.id, "idle");
 }
@@ -849,6 +853,51 @@ describe("resuming threads after a restart", () => {
         "Child thread updates",
         "Child thread updates",
       ]);
+    });
+  });
+
+  it("resumes and retries a turn bb started after a stop that bb itself issued", async () => {
+    await withTestHarness(async (harness) => {
+      continueAfterRestarts(harness, true);
+      const fixture = seedHostWithProject(harness);
+      const resumed = seedRunningThread(harness, fixture);
+      seedManualStop(harness, fixture, resumed, { initiator: "bb" });
+      seedNextTurnRequest(harness, fixture, resumed, {
+        initiator: "system",
+        text: "Child thread updates",
+      });
+      const retried = seedRunningThread(harness, fixture);
+      seedManualStop(harness, fixture, retried, { initiator: "bb" });
+      const systemRequestId = seedNextTurnRequest(harness, fixture, retried, {
+        initiator: "system",
+        text: "Child thread updates",
+      });
+      moveThreadStatus(harness.deps, {
+        move: "run.failed",
+        threadId: retried.thread.id,
+      });
+
+      await restartDaemon(harness, fixture);
+      await sweepPastResume(harness);
+
+      expect(requestTexts(harness, resumed.thread.id)).toEqual([
+        "Do the thing",
+        "Child thread updates",
+        RESUMED_WHILE_WORKING,
+      ]);
+      const failed = getThread(harness.db, retried.thread.id);
+      if (failed === null) throw new Error("expected a thread");
+      await retryFailedTurn(harness.deps, {
+        thread: failed,
+        request: {
+          turnRequestId: systemRequestId,
+          sendAt: Date.now() + 60_000,
+          reason: "WProjects: one automatic retry after a failed turn",
+        },
+      });
+      expect(
+        queue(harness, retried.thread.id).map((row) => row.payload.kind),
+      ).toEqual(["retry"]);
     });
   });
 

@@ -33,6 +33,15 @@ function maximumWaitMs(value: string): number | null {
   }
 }
 
+function isStoppedBeforeTurn(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    error.code === "stopped_before_turn"
+  );
+}
+
 export default async function plugin(bb: BbPluginApi) {
   const settings = bb.settings.define({
     maximumWait: {
@@ -95,12 +104,12 @@ export default async function plugin(bb: BbPluginApi) {
       now: Date.now(),
       random: Math.random(),
     });
-    const recordDecision = () =>
+    const recordDecision = (recorded: RetryDecision = decision) =>
       bb.storage.kv.set(`decision:${event.threadId}`, {
         requestId: event.requestId,
         observedAt: Date.now(),
         availability,
-        decision,
+        decision: recorded,
       });
     if (decision.kind === "decline") {
       await recordDecision();
@@ -109,12 +118,23 @@ export default async function plugin(bb: BbPluginApi) {
       );
       return;
     }
-    await bb.sdk.threads.retry({
-      threadId: event.threadId,
-      turnRequestId: event.requestId,
-      sendAt: decision.sendAt,
-      reason: decision.reason,
-    });
+    try {
+      await bb.sdk.threads.retry({
+        threadId: event.threadId,
+        turnRequestId: event.requestId,
+        sendAt: decision.sendAt,
+        reason: decision.reason,
+      });
+    } catch (error) {
+      if (!isStoppedBeforeTurn(error)) throw error;
+      // Not a failure: the owner stopped the thread before bb started this
+      // turn. Record it so the previous failure's decision does not linger.
+      await recordDecision({ kind: "decline", reason: "stopped-before-turn" });
+      bb.log.info(
+        `Automatic retry skipped for ${event.threadId}: stopped-before-turn.`,
+      );
+      return;
+    }
     await recordDecision();
   });
 

@@ -8,6 +8,7 @@ import {
   THREAD_LIFECYCLE,
   THREAD_LIFECYCLE_EVENT_PREDICATES,
   type HeldTurnCompletionStatus,
+  type SystemThreadInterruptedInitiator,
   type SystemThreadInterruptedReason,
   type ThreadStatus,
   type ThreadStatusMove,
@@ -90,6 +91,8 @@ export type ThreadLifecycleInput =
   | { type: "provider.failed"; unstartedRequestId: string | null }
   | {
       type: "stop.requested";
+      /** Set when bb itself issued the stop, not the owner or an agent. */
+      initiator?: SystemThreadInterruptedInitiator;
       reason: SystemThreadInterruptedReason;
       now: number;
     }
@@ -149,6 +152,7 @@ export type ThreadLifecycleEffect =
     }
   | {
       kind: "append-interruption";
+      initiator?: SystemThreadInterruptedInitiator;
       reason: SystemThreadInterruptedReason;
       cause: "host-connection-lost" | null;
       onlyIfMissing: boolean;
@@ -547,11 +551,16 @@ function hasLiveRuntime(draft: Draft): boolean {
 
 function requestStop(
   draft: Draft,
-  args: { now: number; reason: SystemThreadInterruptedReason },
+  args: {
+    initiator?: SystemThreadInterruptedInitiator;
+    now: number;
+    reason: SystemThreadInterruptedReason;
+  },
 ): void {
   if (draft.status !== "stopping" && draft.move("stop.requested")) {
     draft.effect({
       kind: "append-interruption",
+      ...(args.initiator !== undefined ? { initiator: args.initiator } : {}),
       reason: args.reason,
       cause: null,
       onlyIfMissing: false,

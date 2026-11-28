@@ -217,10 +217,23 @@ export const systemUserQuestionLifecycleEventDataSchema = z.object({
   payload: userQuestionPendingInteractionPayloadSchema,
 });
 
+/**
+ * Who issued a stop, when it was not the owner or an agent. Absent means a
+ * stop the owner or an agent asked for. `bb` marks a stop bb issued by itself
+ * (machine preservation, a server move): it keeps the `manual-stop` reason so
+ * stored events stay readable by older builds, but it is not an owner stop,
+ * so it neither holds later system turns nor silences the parent notice.
+ */
+export const systemThreadInterruptedInitiatorSchema = z.literal("bb");
+export type SystemThreadInterruptedInitiator = z.infer<
+  typeof systemThreadInterruptedInitiatorSchema
+>;
+
 export const systemThreadInterruptedEventDataSchema = z.object({
   serviceTurn: serviceTurnDescriptorSchema.optional(),
   reason: systemThreadInterruptedReasonSchema,
   cause: z.literal("host-connection-lost").optional(),
+  initiator: systemThreadInterruptedInitiatorSchema.optional(),
 });
 
 export const WORKSPACE_PROVISIONING_STEP_KEYS = {

@@ -261,6 +261,35 @@ describe("stops", () => {
     expect(kinds(opened.effects)).toEqual(["send-stop"]);
   });
 
+  it("records who issued a stop only when bb issued it", () => {
+    const owner = transitionThreadLifecycle(
+      state({ status: "active", activeTurnId: "turn-1" }),
+      { type: "stop.requested", reason: "manual-stop", now: 1 },
+    );
+    const bb = transitionThreadLifecycle(
+      state({ status: "active", activeTurnId: "turn-1" }),
+      {
+        type: "stop.requested",
+        initiator: "bb",
+        reason: "manual-stop",
+        now: 1,
+      },
+    );
+    expect(owner.effects).toContainEqual({
+      kind: "append-interruption",
+      reason: "manual-stop",
+      cause: null,
+      onlyIfMissing: false,
+    });
+    expect(bb.effects).toContainEqual({
+      kind: "append-interruption",
+      initiator: "bb",
+      reason: "manual-stop",
+      cause: null,
+      onlyIfMissing: false,
+    });
+  });
+
   it("drops an owed stop once a newer run is requested", () => {
     const transition = transitionThreadLifecycle(
       state({

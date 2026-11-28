@@ -19,7 +19,10 @@ export type RetryDeclineReason =
   | "not-resettable"
   | "beyond-maximum-wait"
   | "attempts-exhausted"
-  | "pool-unavailable";
+  | "pool-unavailable"
+  // Core refused the retry (409 stopped_before_turn): bb started the failed
+  // turn after the thread was stopped, so only a new message continues it.
+  | "stopped-before-turn";
 
 export type RetryDecision =
   | { kind: "decline"; reason: RetryDeclineReason }

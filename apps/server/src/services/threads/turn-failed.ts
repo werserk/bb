@@ -114,6 +114,9 @@ export function isRetryHeldByStop(
         eq(storedEvents.type, "system/thread/interrupted"),
         lt(storedEvents.sequence, args.failed.requestSequence),
         sql`json_extract(${storedEvents.data}, '$.reason') = 'manual-stop'`,
+        // A stop bb issued itself (machine preservation, server move) is not
+        // the owner's: it does not hold later system turns.
+        sql`json_extract(${storedEvents.data}, '$.initiator') is null`,
       ),
     )
     .orderBy(desc(storedEvents.sequence))

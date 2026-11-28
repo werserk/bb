@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   finalizeStoppedThread,
   requestThreadStopForCurrentState,
+  stopThreadForCurrentState,
 } from "../../src/services/threads/thread-lifecycle.js";
 import { queueChildThreadTurnNotificationBestEffort } from "../../src/services/threads/child-thread-notifications.js";
 import { interruptEnvironmentProvisioningForHost } from "../../src/services/environments/environment-engine.js";
@@ -467,6 +468,72 @@ describe("child parent-notification policy", () => {
 });
 
 describe("child turns that end around a stop", () => {
+  it.each([
+    { initiator: undefined, expectedNotices: 0 },
+    { initiator: "bb" as const, expectedNotices: 1 },
+  ])(
+    "sends $expectedNotices parent notices when a stop from initiator $initiator interrupts the child's turn",
+    async ({ initiator, expectedNotices }) => {
+      await withTestHarness(async (harness) => {
+        const { parent, child, environment, session } = seedParentAndChild(
+          harness,
+          "active",
+        );
+        seedThreadRuntimeState(harness.deps, {
+          environmentId: environment.id,
+          providerThreadId: "provider-child-turn",
+          threadId: child.id,
+        });
+        seedTurnStarted(harness.deps, {
+          environmentId: environment.id,
+          threadId: child.id,
+          turnId: "child-turn",
+        });
+        await stopThreadForCurrentState(
+          harness.deps,
+          child,
+          null,
+          initiator === undefined ? undefined : { initiator },
+        );
+        const stop = await waitForQueuedCommand(
+          harness,
+          ({ command }) =>
+            command.type === "thread.stop" && command.threadId === child.id,
+        );
+        vi.useFakeTimers();
+        await postChildTurnEvent(harness, {
+          sessionId: session.id,
+          threadId: child.id,
+          turnId: "child-turn",
+          status: "interrupted",
+        });
+        await reportQueuedCommandSuccess(harness, stop, {
+          providerCheckpointId: null,
+        });
+        await vi.advanceTimersByTimeAsync(2_000);
+
+        if (expectedNotices === 0) {
+          expect(parentSystemRequests(harness, parent.id)).toHaveLength(0);
+          return;
+        }
+        await vi.waitFor(() =>
+          expect(parentSystemRequests(harness, parent.id)).toHaveLength(1),
+        );
+        expect(
+          parentSystemRequests(harness, parent.id)[0]?.systemMessageSubject,
+        ).toMatchObject({
+          outcomes: [
+            {
+              threadId: child.id,
+              status: "interrupted",
+              interruption: { reason: "manual-stop" },
+            },
+          ],
+        });
+      });
+    },
+  );
+
   it("tells the parent about a turn that completes before its stop lands", async () => {
     await withTestHarness(async (harness) => {
       const { parent, child, environment, session } = seedParentAndChild(
