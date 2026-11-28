@@ -8,6 +8,7 @@ import {
 } from "@bb/domain";
 import { groupHostDaemonEvents } from "@bb/host-daemon-contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { setPluginThreadEventEmitter } from "../../src/services/plugins/plugin-thread-events.js";
 import { runPeriodicSweeps } from "../../src/services/system/periodic-sweeps.js";
 import { PROVIDER_RETRY_STALL_MS } from "../../src/services/threads/provider-retry-stall.js";
 import { acceptThreadSendRequest } from "../../src/services/threads/thread-send-request.js";
@@ -27,7 +28,28 @@ import {
 } from "../helpers/seed.js";
 import { withTestHarness, type TestAppHarness } from "../helpers/test-app.js";
 
+/** Records the plugin `turn.failed` announcements; every other event is dropped. */
+function recordTurnFailed(): string[] {
+  const failed: string[] = [];
+  setPluginThreadEventEmitter(
+    new Proxy(
+      {} as Parameters<typeof setPluginThreadEventEmitter>[0] & object,
+      {
+        get: (_target, key) =>
+          key === "emitTurnFailed"
+            ? (threadId: string) => {
+                failed.push(threadId);
+                return 0;
+              }
+            : () => 0,
+      },
+    ),
+  );
+  return failed;
+}
+
 afterEach(() => {
+  setPluginThreadEventEmitter(undefined);
   vi.useRealTimers();
 });
 
@@ -252,6 +274,7 @@ describe("provider retry stall", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     await withTestHarness(async (harness) => {
       const fixture = seedChild(harness, 7);
+      const turnFailed = recordTurnFailed();
       const erroredAt = await startTurnThatStallsOnRetry(harness, fixture);
 
       await sweepAt(harness, erroredAt + PROVIDER_RETRY_STALL_MS + 1_000);
@@ -259,9 +282,13 @@ describe("provider retry stall", () => {
       vi.setSystemTime(Date.now() + 5_000);
       await new Promise((resolve) => setTimeout(resolve, 3_000));
       expect(parentSystemRequests(harness, fixture.parentId)).toEqual([]);
+      expect(turnFailed).toEqual([]);
 
       await answerStop(harness, fixture.threadId);
       expect(getThread(harness.db, fixture.threadId)?.status).toBe("error");
+      await vi.waitFor(() => expect(turnFailed).toEqual([fixture.threadId]), {
+        timeout: 5_000,
+      });
       await vi.waitFor(
         () =>
           expect(parentSystemRequests(harness, fixture.parentId)).toMatchObject(
@@ -282,6 +309,7 @@ describe("provider retry stall", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     await withTestHarness(async (harness) => {
       const fixture = seedChild(harness, 8);
+      const turnFailed = recordTurnFailed();
       const erroredAt = await startTurnThatStallsOnRetry(harness, fixture);
 
       await sweepAt(harness, erroredAt + PROVIDER_RETRY_STALL_MS + 1_000);
@@ -306,6 +334,7 @@ describe("provider retry stall", () => {
           (request) => request.systemMessageKind,
         ),
       ).toEqual(["child-completed"]);
+      expect(turnFailed).toEqual([]);
     });
   });
 
