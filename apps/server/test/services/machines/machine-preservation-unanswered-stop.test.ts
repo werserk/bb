@@ -4,6 +4,7 @@ import {
   events,
   getHost,
   getThread,
+  isThreadQueueAutoSendPaused,
   listQueuedThreadMessagesWaitingOnKind,
   updateHost,
 } from "@bb/db";
@@ -100,6 +101,8 @@ it("preserves a machine whose daemon never answers the stop, and frees the queue
         .all()
         .map((row) => JSON.parse(row.data)),
     ).toEqual([{ reason: "manual-stop", initiator: "bb" }]);
+    // The owner did not stop this thread, so its queue is not paused.
+    expect(isThreadQueueAutoSendPaused(harness.db, thread.id)).toBe(false);
   }));
 
 it("does not snapshot a connected machine whose daemon answers neither the stop nor the shutdown", async () =>

@@ -222,7 +222,7 @@ export const systemUserQuestionLifecycleEventDataSchema = z.object({
  * stop the owner or an agent asked for. `bb` marks a stop bb issued by itself
  * (machine preservation, a server move): it keeps the `manual-stop` reason so
  * stored events stay readable by older builds, but it is not an owner stop,
- * so it neither holds later system turns nor silences the parent notice.
+ * so it neither holds later system turns, nor silences the parent notice, nor pauses the queue.
  */
 export const systemThreadInterruptedInitiatorSchema = z.literal("bb");
 export type SystemThreadInterruptedInitiator = z.infer<
