@@ -162,6 +162,15 @@ describe("parseStoredThreadEvent", () => {
 
     expect(systemThreadInterruptedEventDataSchema.parse(data)).toEqual(data);
   });
+
+  it("carries who issued a stop beside the unchanged reason", () => {
+    const data = { reason: "manual-stop", initiator: "bb" } as const;
+
+    expect(systemThreadInterruptedEventDataSchema.parse(data)).toEqual(data);
+    expect(
+      systemThreadInterruptedEventDataSchema.parse({ reason: "manual-stop" }),
+    ).toEqual({ reason: "manual-stop" });
+  });
 });
 
 it.each([

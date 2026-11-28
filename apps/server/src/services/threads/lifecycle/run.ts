@@ -166,6 +166,9 @@ function applyTransactionEffect(
         data: {
           reason: effect.reason,
           ...(effect.cause !== null ? { cause: effect.cause } : {}),
+          ...(effect.initiator !== undefined
+            ? { initiator: effect.initiator }
+            : {}),
         },
       });
       appended.add("system/thread/interrupted");

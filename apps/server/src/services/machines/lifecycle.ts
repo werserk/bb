@@ -144,7 +144,7 @@ export async function maintainMachine(
             thread.environmentId === null
               ? null
               : { id: thread.environmentId, hostId },
-            { requireStopped: true },
+            { initiator: "bb", requireStopped: true },
           ),
         ),
       );

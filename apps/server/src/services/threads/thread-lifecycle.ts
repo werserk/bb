@@ -48,6 +48,7 @@ import {
 } from "@bb/host-daemon-contract";
 import type {
   ProvisioningTranscriptEntry,
+  SystemThreadInterruptedInitiator,
   Thread,
   ThreadStatus,
 } from "@bb/domain";
@@ -867,9 +868,11 @@ interface PreStartStopResult {
 function requestThreadStopInTransaction(
   deps: CommandResultSettlementDeps,
   threadId: string,
+  initiator: ThreadStopInitiator | undefined,
 ): PreStartStopResult {
   const requested = runThreadLifecycleInTransaction(deps, threadId, {
     type: "stop.requested",
+    ...(initiator !== undefined ? { initiator } : {}),
     reason: "manual-stop",
     now: Date.now(),
   });
@@ -945,7 +948,7 @@ function requestThreadStopInTransaction(
 async function requestThreadStop(
   deps: LoggedPendingInteractionWorkSessionDeps,
   threadId: string,
-  options: { skipSendStop: boolean },
+  options: { initiator?: ThreadStopInitiator; skipSendStop: boolean },
 ): Promise<ThreadLifecycleOutcome> {
   const notifications = new NotificationBuffer();
   const result = deps.db.transaction(
@@ -953,6 +956,7 @@ async function requestThreadStop(
       requestThreadStopInTransaction(
         { ...deps, db: tx, hub: notifications },
         threadId,
+        options.initiator,
       ),
     { behavior: "immediate" },
   );
@@ -1044,6 +1048,9 @@ export async function releaseIdleThreadForCurrentState(
     : { status: "released", reason: "runtime_released" };
 }
 
+/** Marks a stop bb issued by itself; see `systemThreadInterruptedInitiatorSchema`. */
+type ThreadStopInitiator = SystemThreadInterruptedInitiator;
+
 const threadStopRequestDeduper = new Map<
   string,
   Promise<ThreadStopFailure | null>
@@ -1053,14 +1060,17 @@ export async function stopThreadForCurrentState(
   deps: LoggedPendingInteractionWorkSessionDeps,
   thread: StopTarget,
   environment: StopEnvironment | null,
-  options?: { requireStopped: true },
+  options?: { initiator?: ThreadStopInitiator; requireStopped?: true },
 ): Promise<void> {
   await revokeThreadDesktopBrowserControl(deps, thread.id);
   let pending = threadStopRequestDeduper.get(thread.id);
   if (pending === undefined) {
-    pending = stopThreadUntilSettled(deps, thread.id, environment).finally(() =>
-      threadStopRequestDeduper.delete(thread.id),
-    );
+    pending = stopThreadUntilSettled(
+      deps,
+      thread.id,
+      environment,
+      options?.initiator,
+    ).finally(() => threadStopRequestDeduper.delete(thread.id));
     threadStopRequestDeduper.set(thread.id, pending);
   }
   const failure = await pending;
@@ -1103,9 +1113,13 @@ async function stopThreadUntilSettled(
   deps: LoggedPendingInteractionWorkSessionDeps,
   threadId: string,
   environment: StopEnvironment | null,
+  initiator: ThreadStopInitiator | undefined,
 ): Promise<ThreadStopFailure | null> {
   if (environment === null) {
-    await requestThreadStop(deps, threadId, { skipSendStop: false });
+    await requestThreadStop(deps, threadId, {
+      ...(initiator !== undefined ? { initiator } : {}),
+      skipSendStop: false,
+    });
     return null;
   }
   for (let round = 0; round < MAX_EXPLICIT_THREAD_STOP_ROUNDS; round += 1) {
@@ -1113,6 +1127,7 @@ async function stopThreadUntilSettled(
       return null;
     }
     const requested = await requestThreadStop(deps, threadId, {
+      ...(initiator !== undefined ? { initiator } : {}),
       skipSendStop: true,
     });
     if (requested.stopRoute === "pre-start") {

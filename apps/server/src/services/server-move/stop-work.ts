@@ -36,6 +36,7 @@ async function stopRunningThread(
     });
   }
   await stopThreadForCurrentState(deps, thread, environment, {
+    initiator: "bb",
     requireStopped: true,
   });
 }

@@ -1,6 +1,6 @@
-import { threads, listQueuedThreadMessages } from "@bb/db";
+import { events, threads, listQueuedThreadMessages } from "@bb/db";
 import { sendMessageResponseSchema } from "@bb/server-contract";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as environmentEngine from "../../src/services/environments/environment-engine.js";
 import { resumeServerMoveDeferredWork } from "../../src/services/server-move/environment.js";
@@ -176,5 +176,18 @@ describe("work while a server move is frozen", () => {
       });
 
       expect(stopped).toEqual([first.id, late.id]);
+      const interruptions = harness.db
+        .select({ data: events.data })
+        .from(events)
+        .where(
+          and(
+            eq(events.threadId, first.id),
+            eq(events.type, "system/thread/interrupted"),
+          ),
+        )
+        .all();
+      expect(interruptions.map((row) => JSON.parse(row.data))).toEqual([
+        { reason: "manual-stop", initiator: "bb" },
+      ]);
     }));
 });

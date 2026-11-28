@@ -135,6 +135,7 @@ function wasTurnManuallyStopped(
           eq(storedEvents.type, "system/thread/interrupted"),
           gt(storedEvents.sequence, turnStarted.sequence),
           sql`json_extract(${storedEvents.data}, '$.reason') = 'manual-stop'`,
+          sql`json_extract(${storedEvents.data}, '$.initiator') is null`,
         ),
       )
       .limit(1)
@@ -145,7 +146,7 @@ function wasTurnManuallyStopped(
 function getTurnInterruption(
   deps: Pick<AppDeps, "db">,
   args: TurnKey,
-): ChildThreadOutcome["interruption"] {
+): ReturnType<typeof systemThreadInterruptedEventDataSchema.parse> | undefined {
   const turnStarted = deps.db
     .select({ sequence: storedEvents.sequence })
     .from(storedEvents)
@@ -333,8 +334,10 @@ export function planTurnEnd(
         ? getTurnInterruption(deps, { threadId: thread.id, turnId })
         : undefined;
     const notifiedByFailureStop = interruption?.reason === "provider-turn-idle";
+    // A stop bb issued itself is not the owner's: the parent still hears of it.
     const manuallyStopped =
-      interruption?.reason === "manual-stop" ||
+      (interruption?.reason === "manual-stop" &&
+        interruption.initiator === undefined) ||
       (args.status === "interrupted" &&
         wasTurnManuallyStopped(deps, { threadId: thread.id, turnId }));
     const compactionOnly =

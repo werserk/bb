@@ -501,6 +501,40 @@ describe("provider retry plugin", () => {
     await host.harness.dispose();
   });
 
+  it("records a decline when core refuses a retry because the thread was stopped first", async () => {
+    const host = createHost();
+    await plugin(host.bb);
+    await host.harness.behavior.emitThreadEvent(
+      "turn.failed",
+      overloadedFailure({ requestId: "creq_earlier" }),
+    );
+    await expect(
+      host.harness.callRpc("decision.get", { threadId: THREAD_ID }),
+    ).resolves.toMatchObject({
+      requestId: "creq_earlier",
+      decision: { kind: "retry" },
+    });
+
+    host.harness.sdk.stub("threads.retry", async () => {
+      throw Object.assign(new Error("HTTP 409: was started after a stop"), {
+        code: "stopped_before_turn",
+        status: 409,
+      });
+    });
+    await host.harness.behavior.emitThreadEvent(
+      "turn.failed",
+      overloadedFailure({ requestId: "creq_held" }),
+    );
+
+    await expect(
+      host.harness.callRpc("decision.get", { threadId: THREAD_ID }),
+    ).resolves.toMatchObject({
+      requestId: "creq_held",
+      decision: { kind: "decline", reason: "stopped-before-turn" },
+    });
+    await host.harness.dispose();
+  });
+
   it("asks core to retry the failed turn at the reset window", async () => {
     const host = createHost();
     await plugin(host.bb);

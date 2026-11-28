@@ -87,6 +87,19 @@ it("preserves a machine whose daemon never answers the stop, and frees the queue
         }),
       ).toHaveLength(0);
     });
+    expect(
+      harness.db
+        .select({ data: events.data })
+        .from(events)
+        .where(
+          and(
+            eq(events.threadId, thread.id),
+            eq(events.type, "system/thread/interrupted"),
+          ),
+        )
+        .all()
+        .map((row) => JSON.parse(row.data)),
+    ).toEqual([{ reason: "manual-stop", initiator: "bb" }]);
   }));
 
 it("does not snapshot a connected machine whose daemon answers neither the stop nor the shutdown", async () =>
