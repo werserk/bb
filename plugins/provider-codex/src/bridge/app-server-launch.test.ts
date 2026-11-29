@@ -22,10 +22,21 @@ describe("Codex Account Pool launch", () => {
     expect(JSON.stringify(launch.args)).not.toContain("secret-machine-token");
   });
 
+  it("keeps a pooled launch off the machine's login and Codex plugins", () => {
+    const launch = resolveAppServerLaunch({
+      CODEX_OPENAI_BASE_URL: "https://bb.example/pool/v1",
+      CODEX_POOL_AUTH_TOKEN: "secret-machine-token",
+    });
+    expect(launch.args).toContain('cli_auth_credentials_store="ephemeral"');
+    expect(launch.args).toContain("features.plugins=false");
+  });
+
   it("leaves Codex's default transport alone when the pool is not routed", () => {
     const launch = resolveAppServerLaunch({});
     expect(launch).toEqual({ command: "codex", args: ["app-server"] });
     expect(JSON.stringify(launch.args)).not.toContain("supports_websockets");
+    expect(JSON.stringify(launch.args)).not.toContain("ephemeral");
+    expect(JSON.stringify(launch.args)).not.toContain("features.plugins");
   });
 
   it("does not partially route when either required variable is missing", () => {

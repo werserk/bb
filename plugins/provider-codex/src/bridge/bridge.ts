@@ -431,6 +431,10 @@ export function resolveAppServerLaunch(env: NodeJS.ProcessEnv = process.env): {
       "model_providers.bb-account-pool.supports_websockets=false",
       "-c",
       'model_providers.bb-account-pool.env_http_headers.x-bb-account-pool-token="CODEX_POOL_AUTH_TOKEN"',
+      "-c",
+      'cli_auth_credentials_store="ephemeral"',
+      "-c",
+      "features.plugins=false",
     ],
   };
 }

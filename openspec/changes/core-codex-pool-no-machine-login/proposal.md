@@ -13,17 +13,18 @@ What a pooled Codex 0.167.1 sends outside the hub. Method: the bridge's exact po
 | + `cli_auth_credentials_store="ephemeral"`, logged in | as without a login: the 4 anonymous plugin catalog calls only; `auth.json` untouched |
 | + ephemeral + `features.plugins=false`, logged in | **none** |
 
-`requires_openai_auth` true or false made no difference to these calls (checked). The hub authenticates the pass from `x-bb-account-pool-token` and replaces the authorization with the account's own (`account-pool-prewarm` `src/hub.ts`, `src/codex-adapter.ts`), so a pooled Codex needs no login of its own. Pooled sessions already skip `account/rateLimits/read` (`quotaRecoveryAllowed`, `bridge.ts`).
+`requires_openai_auth` true or false made no difference to these calls (checked). The hub authenticates the pass from `x-bb-account-pool-token` and replaces the authorization with the account's own (Account Pooler hub), so a pooled Codex needs no login of its own. Pooled sessions already skip `account/rateLimits/read` (`quotaRecoveryAllowed`, `bridge.ts`).
 
 ## What Changes
 
 - `resolveAppServerLaunch` adds `-c cli_auth_credentials_store="ephemeral"` when it routes through the pool. Codex then keeps credentials in memory only and does not read or write `~/.codex/auth.json`, so the machine's login is neither used nor changed. Threads outside the pool are unchanged.
-- Option B (owner's choice): also `-c features.plugins=false`, which removes the remaining anonymous catalog calls and turns every Codex plugin off in pooled threads.
+- It also adds `-c features.plugins=false` (owner, 2026-11-29: bb supplies the tools centrally, Codex needs no plugins of its own). This removes the remaining anonymous catalog calls.
+- bb's own tools reach Codex as app-server dynamic tools, not as Codex plugins (`session-params.ts`), and MCP servers from `config.toml` still start with plugins off (checked: a probe server started under both settings).
 
 ## Cost in pooled Codex threads
 
 - ChatGPT-connected plugins and apps stop working: they act under a ChatGPT login (on this machine `gmail`, `google-calendar`, `google-drive`, `github`, `figma`, `canva` from `openai-curated`). They are exactly the traffic that linked the machine's account to the pool. **inferred** from the calls above.
-- Option A keeps local bundled plugins (`browser`, `unified-computer-use`, `visualize`, `codex-app-tools`). **inferred**, to check in the live run. Option B turns them off too.
+- Codex's own bundled and runtime plugins are off too (on this machine `browser`, `chrome`, `unified-computer-use`, `visualize`, `codex-app-tools`, `documents`, `pdf`, `spreadsheets`, `presentations`, `hyperframes`). bb covers these through its own tools and skills.
 - Threads outside the pool, and Codex run directly in a terminal, keep the login and every plugin.
 
 ## Capabilities
@@ -34,7 +35,7 @@ What a pooled Codex 0.167.1 sends outside the hub. Method: the bridge's exact po
 
 ## Impact
 
-- Code: `plugins/provider-codex/src/bridge/bridge.ts` (+2 lines, +4 for option B) and `bridge/app-server-launch.test.ts`.
+- Code: `plugins/provider-codex/src/bridge/bridge.ts` (+4 argument lines) and `bridge/app-server-launch.test.ts`.
 - Release class: a provider bridge change in the core fork; no data, migration or protocol change. It reaches daily only with a fork release, which needs the owner's yes.
 - Upstream: not proposed for now (it changes behaviour for every pool user); can be offered later as an option.
 - Gate: provider-codex unit tests and typecheck; the leak test above repeated against the built bridge flags; after release one pooled Codex thread on the cheapest model (send, a tool call, image generation if cheap), and `~/.codex/auth.json` mtime unchanged.
