@@ -788,8 +788,6 @@ describe("push sender", () => {
       await host.addSubscription();
       const thread = host.setThread({ status: "active", title: "Coordinator" });
 
-      // Core emits the final reply of a qualifying hidden turn as an owner
-      // post, then the turn's idle with the attention it skipped.
       await host.harness.behavior.emitThreadEvent(
         "experimental_thread.ownerPost",
         { thread, text: "The release is ready" },

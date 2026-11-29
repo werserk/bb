@@ -317,6 +317,29 @@ describe("service final reply on every surface", () => {
     });
   });
 
+  it("marks no reply for a hidden turn that also accepted an owner request", async () => {
+    await withTestHarness(async (harness) => {
+      const { environment, thread } = seedThreadFixture(harness);
+      const s = seeder(harness.deps, {
+        threadId: thread.id,
+        environmentId: environment.id,
+      });
+      s.serviceRequest(301);
+      s.request(302, "Owner steer");
+      s.started("turn-1");
+      s.accepted("turn-1", 301);
+      s.accepted("turn-1", 302);
+      s.text("turn-1", "a-1", "Reply to both");
+      s.completed("turn-1");
+      const window = await get(
+        harness,
+        `/threads/${thread.id}/timeline`,
+        threadTimelineResponseSchema,
+      );
+      expect(marked(window.rows)).toEqual([]);
+    });
+  });
+
   it("rebuilds a stored version-2 outline", async () => {
     await withTestHarness(async (harness) => {
       const { environment, thread } = seedThreadFixture(harness);

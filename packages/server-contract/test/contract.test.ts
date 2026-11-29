@@ -166,13 +166,15 @@ const OPTIONAL_SERVER_FIELD_GROUPS: readonly OptionalServerFieldGroup[] = [
   },
   {
     reason:
-      "A row carries a declarative presentation only when a bridge or plugin attached one; rows persisted before grammar v2, and rows from a bridge that declares none, have no presentation and clients fall back to bb's own rendering for the row kind.",
+      "A row carries a declarative presentation only when a bridge or plugin attached one; rows persisted before grammar v2, and rows from a bridge that declares none, have no presentation and clients fall back to bb's own rendering for the row kind. `serviceReply` marks only the assistant row core resolved as the final reply of a hidden direction-result turn, which clients present as a post; older servers never send it and its absence means an ordinary row.",
     fields: [
       "threadPendingInteractionsResponseSchema.payload.presentation",
       "threadTimelineResponseSchema.activeBackgroundCommands.presentation",
       "threadTimelineResponseSchema.activeWorkflows.presentation",
       "threadTimelineResponseSchema.rows.presentation",
+      "threadTimelineResponseSchema.rows.serviceReply",
       "threadTimelineResponseSchema.timelinePage.olderRowUpdates.presentation",
+      "threadTimelineResponseSchema.timelinePage.olderRowUpdates.serviceReply",
     ],
   },
   {

@@ -1,4 +1,8 @@
-import { loadServiceFinalReplyTurnInput, type DbQueryConnection } from "@bb/db";
+import {
+  loadServiceFinalReplyTurnInput,
+  type DbQueryConnection,
+  type ServiceFinalReplyRequestLookup,
+} from "@bb/db";
 import { getThreadEventScopeTurnId } from "@bb/domain";
 import {
   SERVICE_FINAL_REPLY_REASONS,
@@ -11,30 +15,55 @@ export interface ResolvedServiceFinalReply {
   text: string | null;
 }
 
+interface ServiceFinalReplyContext {
+  /** Turns that accepted a hidden request with a final-reply reason. */
+  candidateTurnIds: Set<string>;
+  /** Every hidden request of the thread, the only ones that can qualify. */
+  lookupRequests: ServiceFinalReplyRequestLookup;
+}
+
 /**
- * Turns that accepted at least one hidden request with a final-reply reason,
- * read from the thread's service-turn context rows. Only these can qualify.
+ * Reads the candidates and the hidden requests from the thread's service-turn
+ * context rows, which hold every hidden request and its acceptances. A turn's
+ * other accepted requests are not hidden, so they need no read.
  */
-function candidateTurnIds(
+function serviceFinalReplyContext(
   contextEvents: readonly ThreadEventWithMeta[],
-): Set<string> {
-  const replyRequestIds = new Set<string>();
+): ServiceFinalReplyContext {
+  const hidden = new Map<string, { reason: string; visibility: string }>();
   for (const { event } of contextEvents) {
     if (
       event.type === "client/turn/requested" &&
-      event.serviceTurn?.visibility === "hidden" &&
-      SERVICE_FINAL_REPLY_REASONS.has(event.serviceTurn.reason)
+      event.serviceTurn?.visibility === "hidden"
     )
-      replyRequestIds.add(event.requestId);
+      hidden.set(event.requestId, {
+        reason: event.serviceTurn.reason,
+        visibility: event.serviceTurn.visibility,
+      });
   }
-  const turnIds = new Set<string>();
+  const candidateTurnIds = new Set<string>();
   for (const { event } of contextEvents) {
     if (event.type !== "turn/input/accepted") continue;
     const turnId = getThreadEventScopeTurnId(event.scope);
-    if (turnId !== undefined && replyRequestIds.has(event.clientRequestId))
-      turnIds.add(turnId);
+    const serviceTurn = hidden.get(event.clientRequestId);
+    if (
+      turnId !== undefined &&
+      serviceTurn !== undefined &&
+      SERVICE_FINAL_REPLY_REASONS.has(serviceTurn.reason)
+    )
+      candidateTurnIds.add(turnId);
   }
-  return turnIds;
+  return {
+    candidateTurnIds,
+    lookupRequests: (requestIds) => {
+      const found = new Map<string, { reason: string; visibility: string }>();
+      for (const id of requestIds) {
+        const serviceTurn = hidden.get(id);
+        if (serviceTurn !== undefined) found.set(id, serviceTurn);
+      }
+      return found;
+    },
+  };
 }
 
 /** The turn ids a set of loaded events touches. */
@@ -63,10 +92,16 @@ export function loadServiceFinalReplies(
   },
 ): Map<string, ResolvedServiceFinalReply> {
   const replies = new Map<string, ResolvedServiceFinalReply>();
-  for (const turnId of candidateTurnIds(args.contextEvents)) {
+  const context = serviceFinalReplyContext(args.contextEvents);
+  for (const turnId of context.candidateTurnIds) {
     if (!args.turnIds.has(turnId)) continue;
     const resolution = resolveServiceFinalReply(
-      loadServiceFinalReplyTurnInput(db, args.threadId, turnId),
+      loadServiceFinalReplyTurnInput(
+        db,
+        args.threadId,
+        turnId,
+        context.lookupRequests,
+      ),
     );
     if (!resolution.qualifies) continue;
     replies.set(turnId, {

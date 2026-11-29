@@ -1,5 +1,7 @@
 import {
+  applyServiceFinalReplyAttentionInTransaction,
   archiveThread,
+  events,
   getLatestThreadSequence,
   getThread,
   threads,
@@ -17,7 +19,7 @@ import {
   type HostDaemonEventEnvelope,
 } from "@bb/host-daemon-contract";
 import { threadTimelineResponseSchema } from "@bb/server-contract";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PluginThreadEventEmitter } from "../../src/services/plugins/plugin-service.js";
 import { setPluginThreadEventEmitter } from "../../src/services/plugins/plugin-thread-events.js";
@@ -32,6 +34,16 @@ import {
   seedThreadRuntimeState,
 } from "../helpers/seed.js";
 import { withTestHarness, type TestAppHarness } from "../helpers/test-app.js";
+
+vi.mock("@bb/db", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@bb/db")>();
+  return {
+    ...actual,
+    applyServiceFinalReplyAttentionInTransaction: vi.fn(
+      actual.applyServiceFinalReplyAttentionInTransaction,
+    ),
+  };
+});
 
 const PROVIDER_THREAD_ID = "provider-final-reply";
 const TURN = "turn-hidden";
@@ -276,6 +288,44 @@ describe("service final reply attention through the daemon events route", () => 
       await postEvents(harness, seeded, [turn.completed()]);
       expect(posts).toEqual([]);
       expect(attentionOf(harness, seeded.thread.id)).toBe(raisedAt);
+    });
+  });
+
+  it("stores the batch and raises nothing when the final-reply step throws after a write", async () => {
+    await withTestHarness(async (harness) => {
+      const posts = recordOwnerPosts();
+      const warn = vi.spyOn(harness.deps.logger, "warn");
+      const seeded = seedHiddenRequestThread(harness);
+      const actual = await vi.importActual<typeof import("@bb/db")>("@bb/db");
+      vi.mocked(
+        applyServiceFinalReplyAttentionInTransaction,
+      ).mockImplementationOnce((...args) => {
+        actual.applyServiceFinalReplyAttentionInTransaction(...args);
+        throw new Error("final reply step failed");
+      });
+      await postEvents(harness, seeded, [
+        turn.started(),
+        turn.accepted(),
+        turn.text("a1", "Reply"),
+        turn.completed(),
+      ]);
+      const completions = harness.db
+        .select()
+        .from(events)
+        .where(
+          and(
+            eq(events.threadId, seeded.thread.id),
+            eq(events.type, "turn/completed"),
+          ),
+        )
+        .all();
+      expect(completions).toHaveLength(1);
+      expect(attentionOf(harness, seeded.thread.id)).toBe(OLD_ATTENTION);
+      expect(posts).toEqual([]);
+      expect(warn).toHaveBeenCalledWith(
+        expect.anything(),
+        "Failed to raise attention for service final replies",
+      );
     });
   });
 
