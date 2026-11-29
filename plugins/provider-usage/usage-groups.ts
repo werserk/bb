@@ -34,6 +34,7 @@ export interface GroupedAccount {
   ageMs: number | null;
   observedAt: number | null;
   scope: "shared" | "host";
+  accountKey: string | null;
   message: string | null;
   backAt: string | null;
   windows: GroupedWindow[];
@@ -220,7 +221,7 @@ function groupedAccount(
     state = message === null ? "new" : "error";
   } else if (observedAt === null && windows.length === 0) {
     message = failure;
-    state = "new";
+    state = failure === null ? "new" : "error";
   } else {
     message = failure;
     const full = windows.filter(
@@ -245,6 +246,7 @@ function groupedAccount(
     ageMs,
     observedAt,
     scope,
+    accountKey: entry.accountKey ?? null,
     message,
     backAt,
     windows,
@@ -455,18 +457,28 @@ export function groupUsage(
       });
   }
   const quota: QuotaSection[] = [];
-  const unread: QuotaSection[] = [];
+  const keyFailures: QuotaSection[] = [];
   const budget: BudgetSection["accounts"] = [];
   const groups = [...byProvider.entries()].sort(
     (a, b) => a[1].first - b[1].first,
   );
   for (const [providerId, group] of groups) {
     const windows = group.accounts.flatMap((account) => account.windows);
-    if (windows.length === 0) {
-      unread.push(quotaSection(providerId, group.provider, group.accounts));
+    if (
+      windows.length === 0 &&
+      group.accounts.every(
+        (account) =>
+          account.state === "error" &&
+          account.scope === "shared" &&
+          account.accountKey === null,
+      )
+    ) {
+      keyFailures.push(
+        quotaSection(providerId, group.provider, group.accounts),
+      );
       continue;
     }
-    if (windows.every((window) => window.cost !== null))
+    if (windows.length > 0 && windows.every((window) => window.cost !== null))
       for (const account of group.accounts)
         budget.push({ ...account, provider: group.provider });
     else quota.push(quotaSection(providerId, group.provider, group.accounts));
@@ -479,7 +491,7 @@ export function groupUsage(
       accounts: budget,
       staleAgeMs: maxAge(budget),
     });
-  sections.push(...unread);
+  sections.push(...keyFailures);
   const everyAccount = sections.flatMap((section) => section.accounts);
   const staleShared = maxAge(
     everyAccount.filter((account) => account.scope === "shared"),

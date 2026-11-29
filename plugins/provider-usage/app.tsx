@@ -256,7 +256,19 @@ export function ProviderUsageStatusContent({
     [data],
   );
   const sourceFailed = (data?.machines ?? []).some(
-    (machine) => machine.error !== null && machine.providers.length > 0,
+    (machine) =>
+      machine.error !== null &&
+      machine.providers.length > 0 &&
+      (machine.providers.every(
+        (provider) => (provider.failure ?? null) === null,
+      ) ||
+        machine.providers.some(
+          (provider) =>
+            (provider.failure ?? null) !== null &&
+            provider.usage?.status === "ok" &&
+            (provider.usage.windows.length > 0 ||
+              (provider.observedAt ?? null) !== null),
+        )),
   );
   const offline = (data?.machines ?? []).filter(
     (machine) =>

@@ -138,6 +138,7 @@ interface ProviderUsageBlockProps {
   accountLabel?: string;
   config: ProviderConfig;
   usage: ProviderUsage | undefined;
+  observedAt?: number | null;
   isLoading: boolean;
   isError: boolean;
 }
@@ -212,6 +213,7 @@ function ProviderUsageBlock({
   accountLabel,
   config,
   usage,
+  observedAt,
   isLoading,
   isError,
 }: ProviderUsageBlockProps) {
@@ -253,6 +255,7 @@ function ProviderUsageBlock({
                 <ProviderUsageBody
                   config={config}
                   usage={usage}
+                  observedAt={observedAt}
                   isLoading={isLoading}
                   isError={isError}
                 />
@@ -267,6 +270,7 @@ function ProviderUsageBlock({
           <ProviderUsageBody
             config={config}
             usage={usage}
+            observedAt={observedAt}
             isLoading={isLoading}
             isError={isError}
           />
@@ -301,6 +305,7 @@ function UsageResourceGroup({
             accountLabel={email ?? undefined}
             config={config}
             usage={usage}
+            observedAt={resource.observedAt}
             isLoading={isLoading}
             isError={isError && usage === undefined}
           />
@@ -313,6 +318,7 @@ function UsageResourceGroup({
 function ProviderUsageBody({
   config,
   usage,
+  observedAt,
   isLoading,
   isError,
 }: ProviderUsageBlockProps) {
@@ -332,6 +338,13 @@ function ProviderUsageBody({
   }
   switch (usage.status) {
     case "ok":
+      if (usage.windows.length === 0 && observedAt === null) {
+        return (
+          <p className="text-xs italic text-muted-foreground">
+            No reading yet.
+          </p>
+        );
+      }
       if (usage.windows.length === 0) {
         return (
           <p className="text-xs text-muted-foreground">

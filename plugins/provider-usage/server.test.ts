@@ -5,6 +5,8 @@ import {
 } from "@get-bb/plugin-sdk/testing";
 import plugin from "./server.js";
 import { usageListMethod, usageFetchMethod } from "./usage-source-contract.js";
+import { groupUsage } from "./usage-groups.js";
+import type { UsageSnapshot } from "./usage-schema.js";
 
 it("lists cheaply, fetches only the selected source/provider, preserves failed measurements, and evicts removed resources", async () => {
   let enabled = true;
@@ -538,5 +540,88 @@ it("names providers that are installed only on a remote host", async () => {
     null,
     "m4",
   ]);
+  await host.harness.lifecycle.dispose();
+});
+
+it("turns a failed refresh after an empty first reading into an error account", async () => {
+  let fail = false;
+  const host = createFakePluginHost({
+    pluginId: "provider-usage",
+    sdk: {
+      system: { config: async () => ({ primaryHostId: null }) },
+      hosts: { list: async () => [] },
+      providers: {
+        list: async () => [
+          { id: "claude-code", displayName: "Claude", logoUrl: null },
+        ],
+      },
+      plugins: {
+        experimental_discoverRpc: async () => [
+          {
+            pluginId: "pool",
+            displayName: "Account Pooler",
+            method: usageListMethod,
+          },
+        ],
+        callRpc: async ({ method }: { method: string }) =>
+          method === usageListMethod
+            ? {
+                label: "Account Pooler",
+                resources: [
+                  {
+                    id: "n",
+                    accountKey: "anthropic:account:n",
+                    providerId: "claude-code",
+                    label: "n@example.com",
+                    scope: { kind: "shared" },
+                  },
+                ],
+              }
+            : {
+                accountKey: "anthropic:account:n",
+                observedAt: null,
+                usage: fail
+                  ? {
+                      status: "error",
+                      plan: null,
+                      accountEmail: "n@example.com",
+                      planLabel: null,
+                      message:
+                        "Usage could not be collected for this account. Try refreshing usage.",
+                    }
+                  : {
+                      status: "ok",
+                      plan: null,
+                      accountEmail: "n@example.com",
+                      planLabel: null,
+                      windows: [],
+                    },
+              },
+      },
+    },
+  });
+  plugin(host.bb);
+  const read = (force: boolean) =>
+    host.harness.behavior.callRpc("getUsage", {
+      force,
+      machineIds: null,
+      providerIds: ["claude-code"],
+      maxAgeMs: 0,
+    }) as Promise<UsageSnapshot>;
+  const first = groupUsage(await read(false), Date.now());
+  expect(first.sections[0]!.accounts[0]!.state).toBe("new");
+  fail = true;
+  const second = await read(true);
+  expect(second.machines[0]!.providers[0]).toMatchObject({
+    usage: { status: "ok", windows: [] },
+    observedAt: null,
+    failure:
+      "Usage could not be collected for this account. Try refreshing usage.",
+  });
+  const grouped = groupUsage(second, Date.now());
+  const section = grouped.sections[0]!;
+  if (section.kind !== "quota") throw new Error("quota expected");
+  expect(section.accounts[0]!.state).toBe("error");
+  expect(section.counts).toMatchObject({ new: 0, error: 1 });
   await host.harness.lifecycle.dispose();
 });

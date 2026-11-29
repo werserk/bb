@@ -248,6 +248,62 @@ describe("groupUsage", () => {
     });
   });
 
+  it("counts a failed refresh with no first reading as an error, not new", () => {
+    const groups = groupUsage(
+      {
+        machines: [
+          pool([
+            entry("n", "claude-code", ok("n@example.com", []), {
+              observedAt: null,
+              failure: "Usage could not be collected for this account.",
+            }),
+          ]),
+        ],
+      },
+      NOW,
+    );
+    expect(groups.sections[0]!.accounts[0]).toMatchObject({
+      state: "error",
+      message: "Usage could not be collected for this account.",
+    });
+  });
+
+  it("keeps a known provider in place when all its accounts fail and moves only key-like failures last", () => {
+    const failing = (id: string) =>
+      entry(id, "claude-code", null, {
+        accountLabel: `${id}@example.com`,
+        accountKey: `anthropic:account:${id}`,
+        failure: "hub down",
+      });
+    const groups = groupUsage(
+      {
+        machines: [
+          host("m4", [
+            entry("go", "acp-go", ok(null, [win("five-hour", 6, 2)])),
+          ]),
+          pool([failing("a"), failing("b")]),
+          machine("source:keys", [
+            entry("mw", "acp-mwapi", null, {
+              accountLabel: "MWAPI",
+              scope: "shared",
+              failure: "key command failed",
+            }),
+          ]),
+        ],
+      },
+      NOW,
+    );
+    expect(groups.sections.map((s) => s.key)).toEqual([
+      "claude-code",
+      "acp-go",
+      "acp-mwapi",
+    ]);
+    expect(groups.sections[0]!.accounts.map((a) => a.state)).toEqual([
+      "error",
+      "error",
+    ]);
+  });
+
   it("does not count a window whose reset has passed as full", () => {
     const groups = groupUsage(
       {

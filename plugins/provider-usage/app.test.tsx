@@ -437,6 +437,51 @@ it.each([false, true])(
   },
 );
 
+it("shows a failing entry's own error row without the last-update notice", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () =>
+      Response.json({
+        ok: true,
+        result: {
+          machines: [
+            {
+              id: "m4",
+              displayName: "M4",
+              status: "connected",
+              providers: [
+                entry("go", "acp-opencode-go", "OpenCode Go", null, {
+                  scope: "host",
+                  failure: "Go usage API returned 500.",
+                }),
+              ],
+              error: "Some usage could not be refreshed.",
+            },
+          ],
+        },
+      }),
+    ),
+  );
+  const app = await loadPluginApp(() => import("./app"));
+  const mounted = await mountPluginContentScripts(app, {
+    pluginId: "bb--provider-usage",
+  });
+  const item = app.experimentalSidebarFooterItems[0];
+  if (item?.kind !== "disclosure") throw new Error("missing disclosure");
+  const slot = renderSlot(
+    item,
+    { dismiss: vi.fn() },
+    { pluginId: "bb--provider-usage" },
+  );
+  await waitFor(() =>
+    expect(
+      slot.getByText("Usage unavailable · Go usage API returned 500."),
+    ).toBeTruthy(),
+  );
+  expect(slot.queryByText("Couldn’t refresh. Showing last update.")).toBeNull();
+  await mounted.lifecycle.dispose();
+});
+
 it.each([
   ["empty", "No accounts report usage yet."],
   ["expired", "Usage unavailable · Session expired"],
