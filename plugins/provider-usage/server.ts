@@ -216,18 +216,11 @@ export default function providerUsagePlugin(bb: BbPluginApi): void {
   };
   const readUsage = async (request: UsageRequest): Promise<UsageSnapshot> => {
     const hostId = request.machineIds?.find((id) => !id.startsWith("source:"));
-    const [hosts, sources, providers, config] = await Promise.all([
+    const [hosts, sources, config] = await Promise.all([
       bb.sdk.hosts
         .list()
         .then((hosts) => hosts.filter((host) => host.type !== "ephemeral")),
       bb.sdk.plugins.experimental_discoverRpc({ method: usageListMethod }),
-      bb.sdk.providers
-        .list(
-          hostId === undefined
-            ? { capability: "usage" }
-            : { capability: "usage", hostId },
-        )
-        .catch(() => []),
       bb.sdk.system.config().catch(() => null),
     ]);
     hosts.sort(
@@ -323,6 +316,34 @@ export default function providerUsagePlugin(bb: BbPluginApi): void {
         }),
       );
     }
+    const providerHosts = new Set(
+      [...inventories.values()].flatMap((source) =>
+        source.resources.flatMap(({ scope }) =>
+          scope.kind === "host" &&
+          hosts.some(
+            (host) => host.id === scope.hostId && host.status === "connected",
+          )
+            ? [scope.hostId]
+            : [],
+        ),
+      ),
+    );
+    providerHosts.delete(hostId ?? config?.primaryHostId ?? "");
+    const providers: Provider[] = [];
+    for (const list of await Promise.all(
+      [hostId, ...providerHosts].map((id) =>
+        bb.sdk.providers
+          .list(
+            id === undefined
+              ? { capability: "usage" }
+              : { capability: "usage", hostId: id },
+          )
+          .catch(() => []),
+      ),
+    ))
+      for (const provider of list)
+        if (!providers.some((known) => known.id === provider.id))
+          providers.push(provider);
     const machines: UsageMachine[] = hosts.map((host) => ({
       id: host.id,
       displayName: host.name,

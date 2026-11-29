@@ -256,9 +256,7 @@ export function ProviderUsageStatusContent({
     [data],
   );
   const sourceFailed = (data?.machines ?? []).some(
-    (machine) =>
-      machine.error !== null &&
-      machine.providers.some((provider) => provider.usage?.status === "ok"),
+    (machine) => machine.error !== null && machine.providers.length > 0,
   );
   const offline = (data?.machines ?? []).filter(
     (machine) =>
@@ -315,20 +313,22 @@ export function ProviderUsageStatusContent({
               retry: false,
             }
       : groups.sections.length === 0
-        ? snapshot.error !== null
-          ? {
-              kind: "empty",
-              icon: "AlertCircle",
-              message: usageFeedbackMessages.loadFailed,
-              retry: true,
-            }
-          : {
-              kind: "empty",
-              icon: "Info",
-              message:
-                "No accounts report usage yet. Sign in or add accounts in Settings.",
-              retry: false,
-            }
+        ? groups.sourceErrors.length > 0
+          ? null
+          : snapshot.error !== null
+            ? {
+                kind: "empty",
+                icon: "AlertCircle",
+                message: usageFeedbackMessages.loadFailed,
+                retry: true,
+              }
+            : {
+                kind: "empty",
+                icon: "Info",
+                message:
+                  "No accounts report usage yet. Sign in or add accounts in Settings.",
+                retry: false,
+              }
         : snapshot.error !== null || sourceFailed
           ? {
               kind: "stale",
@@ -419,6 +419,19 @@ export function ProviderUsageStatusContent({
               className={notice.kind === "stale" ? "mt-2" : "my-2"}
             />
           ) : null}
+          {groups.sourceErrors.map((error) => (
+            <UsageNotice
+              key={error.id}
+              notice={{
+                kind: "stale",
+                icon: "AlertTriangle",
+                message: `${error.label} · ${error.message}`,
+                retry: true,
+              }}
+              onRetry={reload}
+              className="mt-2"
+            />
+          ))}
           {offline.map((machine) => (
             <UsageNotice
               key={machine.id}

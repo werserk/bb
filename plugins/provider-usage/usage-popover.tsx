@@ -14,6 +14,7 @@ import {
   budgetTip,
   countTip,
   resetTip,
+  sentence,
   slotTip,
   staleMarkerTip,
   windowResetLine,
@@ -49,10 +50,14 @@ function Tip({ lines, children }: { lines: TipLines; children: ReactNode }) {
   return (
     <Tooltip>
       <TooltipTrigger asChild>{children}</TooltipTrigger>
-      <TooltipContent side="top" className="whitespace-pre-line">
+      <TooltipContent
+        side="top"
+        className="whitespace-pre-line"
+        onEscapeKeyDown={(event) => event.stopPropagation()}
+      >
         <div className="font-medium">{lines[0]}</div>
-        {lines.slice(1).map((line) => (
-          <div key={line} className="opacity-80">
+        {lines.slice(1).map((line, index) => (
+          <div key={index} className="opacity-80">
             {line}
           </div>
         ))}
@@ -352,6 +357,26 @@ function ModelWindows({
   );
 }
 
+function SpendLines({
+  account,
+  now,
+}: {
+  account: GroupedAccount;
+  now: number;
+}) {
+  return account.windows
+    .filter((window) => window.cost !== null)
+    .map((window) => (
+      <BudgetLine
+        key={window.key}
+        account={account}
+        window={window}
+        label={window.short}
+        now={now}
+      />
+    ));
+}
+
 function PlanChip({ plan }: { plan: string | null }) {
   if (plan === null) return null;
   return (
@@ -444,6 +469,11 @@ function AccountRows({ section, now }: { section: QuotaSection; now: number }) {
                 ))}
           </div>
           <ModelWindows account={account} now={now} />
+          {section.single ? null : (
+            <div className="pl-2">
+              <SpendLines account={account} now={now} />
+            </div>
+          )}
         </div>
       ))}
     </div>
@@ -598,6 +628,9 @@ function QuotaSectionView({
       {section.rows.map((row) => (
         <WindowRow key={row.key} row={row} section={section} now={now} />
       ))}
+      {section.single ? (
+        <SpendLines account={section.accounts[0]!} now={now} />
+      ) : null}
       {section.rows.length === 0 && !expanded
         ? section.accounts.map((account) => (
             <AccountStatusLine
@@ -636,7 +669,7 @@ function AccountStatusLine({
       ? [
           account.label,
           "Usage unavailable",
-          `${account.message ?? "The source reported an error"}.`,
+          sentence(account.message ?? "The source reported an error"),
         ]
       : tone === "new"
         ? [account.label, "No reading yet: the account was just added."]

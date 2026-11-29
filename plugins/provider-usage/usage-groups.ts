@@ -83,17 +83,15 @@ export interface BudgetSection {
 
 export type UsageSection = QuotaSection | BudgetSection;
 
-export interface BadgeEntry {
-  providerId: string;
-  provider: UsageProvider;
-  ready: number;
-  total: number;
-  stale: boolean;
+export interface SourceError {
+  id: string;
+  label: string;
+  message: string;
 }
 
 export interface UsageGroups {
   sections: UsageSection[];
-  badge: BadgeEntry[];
+  sourceErrors: SourceError[];
   staleAgeMs: number | null;
   staleScope: "shared" | "host" | null;
 }
@@ -113,7 +111,11 @@ function entryScope(
 }
 
 function shown(candidate: Candidate): boolean {
-  return candidate.scope === "shared" || candidate.entry.usage?.status === "ok";
+  if (candidate.scope === "shared") return true;
+  const status = candidate.entry.usage?.status;
+  return status === undefined
+    ? (candidate.entry.failure ?? null) !== null
+    : status === "ok" || status === "expired" || status === "error";
 }
 
 function better(a: Candidate, b: Candidate): Candidate {
@@ -144,7 +146,11 @@ function shortWindow(window: UsageWindow): string {
   return label;
 }
 
-function groupedWindow(window: UsageWindow): GroupedWindow {
+function resetPassed(resetsAt: string | null, now: number): boolean {
+  return resetsAt !== null && Date.parse(resetsAt) <= now;
+}
+
+function groupedWindow(window: UsageWindow, now: number): GroupedWindow {
   const kind = window.kind ?? "custom";
   const model = window.model ?? null;
   const short = shortWindow(window);
@@ -157,7 +163,7 @@ function groupedWindow(window: UsageWindow): GroupedWindow {
     usedPercent: window.usedPercent,
     resetsAt: window.resetsAt,
     cost: window.cost,
-    full: window.usedPercent >= 100,
+    full: window.usedPercent >= 100 && !resetPassed(window.resetsAt, now),
   };
 }
 
@@ -169,9 +175,14 @@ function inferredKind(window: GroupedWindow): UsageWindowKind {
   return "custom";
 }
 
-function laterReset(a: string | null, b: string | null): string | null {
-  if (a === null || b === null) return a ?? b;
-  return Date.parse(a) >= Date.parse(b) ? a : b;
+function latestReset(windows: GroupedWindow[]): string | null {
+  let latest: string | null = null;
+  for (const window of windows) {
+    if (window.resetsAt === null) return null;
+    if (latest === null || Date.parse(window.resetsAt) > Date.parse(latest))
+      latest = window.resetsAt;
+  }
+  return latest;
 }
 
 function statusMessage(entry: UsageProvider): string | null {
@@ -197,7 +208,7 @@ function groupedAccount(
   const { entry, machine, scope } = candidate;
   const usage = entry.usage;
   const ok = usage?.status === "ok" ? usage : null;
-  const windows = ok?.windows.map(groupedWindow) ?? [];
+  const windows = ok?.windows.map((window) => groupedWindow(window, now)) ?? [];
   const observedAt = entry.observedAt ?? null;
   const ageMs = observedAt === null ? null : Math.max(0, now - observedAt);
   const failure = entry.failure ?? null;
@@ -207,13 +218,16 @@ function groupedAccount(
   if (ok === null) {
     message = statusMessage(entry) ?? failure;
     state = message === null ? "new" : "error";
+  } else if (observedAt === null && windows.length === 0) {
+    message = failure;
+    state = "new";
   } else {
     message = failure;
     const full = windows.filter(
       (window) => window.model === null && window.cost === null && window.full,
     );
     state = full.length > 0 ? "full" : "ready";
-    for (const window of full) backAt = laterReset(backAt, window.resetsAt);
+    backAt = latestReset(full);
   }
   const label =
     entry.accountLabel ??
@@ -342,21 +356,23 @@ function quotaSection(
       );
       if (row !== null) rows.push(row);
     }
-    if (rows.length === 0) {
-      const keys = new Set<string>();
-      for (const account of accounts)
-        for (const window of account.windows)
-          if (window.model === null && window.cost === null)
-            keys.add(window.key);
-      for (const key of keys) {
-        const row = compositeRow(
-          key,
-          accounts,
-          (account) =>
-            account.windows.find((window) => window.key === key) ?? null,
-        );
-        if (row !== null) rows.push(row);
-      }
+    const keys = new Set<string>();
+    for (const account of accounts)
+      for (const window of account.windows)
+        if (
+          window.model === null &&
+          window.cost === null &&
+          !COMPOSITE_KINDS.some((kind) => kind === inferredKind(window))
+        )
+          keys.add(window.key);
+    for (const key of keys) {
+      const row = compositeRow(
+        key,
+        accounts,
+        (account) =>
+          account.windows.find((window) => window.key === key) ?? null,
+      );
+      if (row !== null) rows.push(row);
     }
   }
   const counts: Record<AccountState, number> = {
@@ -439,15 +455,18 @@ export function groupUsage(
       });
   }
   const quota: QuotaSection[] = [];
+  const unread: QuotaSection[] = [];
   const budget: BudgetSection["accounts"] = [];
   const groups = [...byProvider.entries()].sort(
     (a, b) => a[1].first - b[1].first,
   );
   for (const [providerId, group] of groups) {
-    const isBudget = group.accounts.some((account) =>
-      account.windows.some((window) => window.cost !== null),
-    );
-    if (isBudget)
+    const windows = group.accounts.flatMap((account) => account.windows);
+    if (windows.length === 0) {
+      unread.push(quotaSection(providerId, group.provider, group.accounts));
+      continue;
+    }
+    if (windows.every((window) => window.cost !== null))
       for (const account of group.accounts)
         budget.push({ ...account, provider: group.provider });
     else quota.push(quotaSection(providerId, group.provider, group.accounts));
@@ -460,6 +479,7 @@ export function groupUsage(
       accounts: budget,
       staleAgeMs: maxAge(budget),
     });
+  sections.push(...unread);
   const everyAccount = sections.flatMap((section) => section.accounts);
   const staleShared = maxAge(
     everyAccount.filter((account) => account.scope === "shared"),
@@ -467,13 +487,17 @@ export function groupUsage(
   const staleAny = maxAge(everyAccount);
   return {
     sections,
-    badge: quota.map((section) => ({
-      providerId: section.providerId,
-      provider: section.provider,
-      ready: section.ready,
-      total: section.total,
-      stale: section.staleAgeMs !== null,
-    })),
+    sourceErrors: (snapshot?.machines ?? []).flatMap((machine) =>
+      machine.error !== null && machine.providers.length === 0
+        ? [
+            {
+              id: machine.id,
+              label: machine.displayName,
+              message: machine.error,
+            },
+          ]
+        : [],
+    ),
     staleAgeMs: staleShared ?? staleAny,
     staleScope:
       staleShared !== null ? "shared" : staleAny !== null ? "host" : null,

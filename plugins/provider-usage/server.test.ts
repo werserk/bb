@@ -460,3 +460,83 @@ it("keeps a source-reported error message next to the last good measurement", as
     await harness.lifecycle.dispose();
   }
 });
+
+it("names providers that are installed only on a remote host", async () => {
+  const list = vi.fn(async (query?: { hostId?: string }) =>
+    query?.hostId === "m4"
+      ? [
+          {
+            id: "acp-opencode-go",
+            displayName: "OpenCode Go",
+            logoUrl: "/go.svg",
+          },
+        ]
+      : [{ id: "codex", displayName: "Codex", logoUrl: "/codex.svg" }],
+  );
+  const host = createFakePluginHost({
+    pluginId: "provider-usage",
+    sdk: {
+      system: { config: async () => ({ primaryHostId: "pc" }) },
+      hosts: {
+        list: async () => [
+          makeHostResponse({ id: "pc", name: "PC", status: "connected" }),
+          makeHostResponse({ id: "m4", name: "M4", status: "connected" }),
+        ],
+      },
+      providers: { list },
+      plugins: {
+        experimental_discoverRpc: async () => [
+          { pluginId: "acp", displayName: "ACP", method: usageListMethod },
+        ],
+        callRpc: async ({ method }: { method: string }) =>
+          method === usageListMethod
+            ? {
+                resources: [
+                  {
+                    id: "go",
+                    providerId: "acp-opencode-go",
+                    label: "OpenCode Go",
+                    scope: { kind: "host", hostId: "m4", hostName: "M4" },
+                  },
+                ],
+              }
+            : {
+                observedAt: 1,
+                usage: {
+                  status: "ok",
+                  accountEmail: null,
+                  planLabel: null,
+                  windows: [],
+                },
+              },
+      },
+    },
+  });
+  plugin(host.bb);
+  const snapshot = await host.harness.behavior.callRpc("getUsage", {
+    force: false,
+    machineIds: null,
+    providerIds: ["acp-opencode-go"],
+    maxAgeMs: 60_000,
+  });
+  expect(snapshot).toMatchObject({
+    machines: [
+      { id: "pc", providers: [] },
+      {
+        id: "m4",
+        providers: [
+          {
+            providerId: "acp-opencode-go",
+            displayName: "OpenCode Go",
+            logoUrl: "/go.svg",
+          },
+        ],
+      },
+    ],
+  });
+  expect(list.mock.calls.map(([query]) => query?.hostId ?? null)).toEqual([
+    null,
+    "m4",
+  ]);
+  await host.harness.lifecycle.dispose();
+});

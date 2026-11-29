@@ -213,9 +213,86 @@ describe("groupUsage", () => {
     expect(section.accounts[4]!.message).toBe("Session expired");
     expect(section.counts).toEqual({ ready: 2, full: 1, new: 1, error: 1 });
     expect([section.ready, section.total]).toEqual([2, 5]);
-    expect(groups.badge).toMatchObject([
-      { providerId: "claude-code", ready: 2, total: 5, stale: false },
+  });
+
+  it("treats the pool's not-observed-yet shape as new and keeps an observed empty reading ready", () => {
+    const groups = groupUsage(
+      {
+        machines: [
+          pool([
+            entry("n", "claude-code", ok("n@example.com", []), {
+              observedAt: null,
+            }),
+            entry("p", "claude-code", ok("p@example.com", [])),
+            entry(
+              "r",
+              "claude-code",
+              ok("r@example.com", [win("weekly", 5, 9)]),
+            ),
+          ]),
+        ],
+      },
+      NOW,
+    );
+    const section = groups.sections[0]!;
+    if (section.kind !== "quota") throw new Error("quota expected");
+    expect(section.accounts.map((a) => [a.id, a.state])).toEqual([
+      ["n", "new"],
+      ["p", "ready"],
+      ["r", "ready"],
     ]);
+    expect(section.counts).toMatchObject({ new: 1, error: 0 });
+    expect(section.rows[0]!.slots[0]).toMatchObject({
+      kind: "nodata",
+      reason: "new",
+    });
+  });
+
+  it("does not count a window whose reset has passed as full", () => {
+    const groups = groupUsage(
+      {
+        machines: [
+          pool([
+            entry(
+              "a",
+              "codex",
+              ok("a@example.com", [win("weekly", 100, -10 / 60)]),
+            ),
+            entry("b", "codex", ok("b@example.com", [win("weekly", 40, 9)])),
+          ]),
+        ],
+      },
+      NOW,
+    );
+    const section = groups.sections[0]!;
+    if (section.kind !== "quota") throw new Error("quota expected");
+    expect(section.accounts[0]).toMatchObject({ state: "ready", backAt: null });
+    expect(section.ready).toBe(2);
+    expect(section.rows[0]!.nextBack).toBeNull();
+  });
+
+  it("leaves the return time unknown when any full window has no reported reset", () => {
+    const groups = groupUsage(
+      {
+        machines: [
+          pool([
+            entry(
+              "a",
+              "codex",
+              ok("a@example.com", [
+                win("five-hour", 100, 2),
+                win("weekly", 100, null),
+              ]),
+            ),
+          ]),
+        ],
+      },
+      NOW,
+    );
+    expect(groups.sections[0]!.accounts[0]).toMatchObject({
+      state: "full",
+      backAt: null,
+    });
   });
 
   it("builds five-hour and weekly composite rows with open counts, next back and nearest reset", () => {
@@ -401,9 +478,6 @@ describe("groupUsage", () => {
     ).toBeNull();
     expect(groups.staleAgeMs).toBe(47 * 60_000);
     expect(groups.staleScope).toBe("shared");
-    expect(
-      groups.badge.find((b) => b.providerId === "claude-code")?.stale,
-    ).toBe(true);
     const edge = groupUsage(
       {
         machines: [
@@ -445,27 +519,142 @@ describe("groupUsage", () => {
       },
       NOW,
     );
-    expect(groups.sections.map((s) => s.kind)).toEqual(["quota", "budget"]);
-    const keys = groups.sections[1]!;
+    expect(groups.sections.map((s) => s.kind)).toEqual(["budget", "quota"]);
+    const keys = groups.sections[0]!;
     if (keys.kind !== "budget") throw new Error("budget expected");
     expect(budgetWindow(keys.accounts[0]!)?.cost).toEqual({
       usedUsdCents: 400,
       limitUsdCents: 500,
     });
-    const other = groups.sections[0]!;
+    const other = groups.sections[1]!;
     if (other.kind !== "quota") throw new Error("quota expected");
     expect(other.accounts[0]).toMatchObject({
       state: "error",
       message: "key command failed",
     });
     expect(other.rows).toEqual([]);
-    expect(groups.badge.map((b) => b.providerId)).toEqual(["acp-other"]);
+  });
+
+  it("keeps a provider's percent windows in its own section when it also reports spend", () => {
+    const groups = groupUsage(
+      {
+        machines: [
+          host("m4", [
+            entry(
+              "cursor",
+              "acp-cursor",
+              ok("c@example.com", [
+                win("custom", 35, 100, { label: "Plan usage" }),
+                win("custom", 25, 100, {
+                  label: "On-demand spend",
+                  cost: { usedUsdCents: 500, limitUsdCents: 2000 },
+                }),
+              ]),
+            ),
+          ]),
+        ],
+      },
+      NOW,
+    );
+    expect(groups.sections.map((s) => s.kind)).toEqual(["quota"]);
+    const section = groups.sections[0]!;
+    if (section.kind !== "quota") throw new Error("quota expected");
+    expect(section.rows.map((r) => r.short)).toEqual(["Plan usage"]);
+    expect(section.accounts[0]!.windows.map((w) => w.cost !== null)).toEqual([
+      false,
+      true,
+    ]);
+  });
+
+  it("keeps custom windows next to the five-hour and weekly rows", () => {
+    const month = (used: number) =>
+      win("custom", used, 400, { label: "Monthly limit" });
+    const groups = groupUsage(
+      {
+        machines: [
+          pool([
+            entry(
+              "a",
+              "acp-go",
+              ok("a@example.com", [win("five-hour", 5, 2), month(10)]),
+            ),
+            entry(
+              "b",
+              "acp-go",
+              ok("b@example.com", [win("weekly", 50, 20), month(100)]),
+            ),
+          ]),
+        ],
+      },
+      NOW,
+    );
+    const section = groups.sections[0]!;
+    if (section.kind !== "quota") throw new Error("quota expected");
+    expect(section.rows.map((r) => [r.short, r.open, r.total])).toEqual([
+      ["5h", 1, 2],
+      ["7d", 1, 2],
+      ["30d", 1, 2],
+    ]);
+  });
+
+  it("shows expired and failing host entries as errors and drops signed-out or missing ones", () => {
+    const groups = groupUsage(
+      {
+        machines: [
+          host("m4", [
+            entry("codex", "codex", { status: "expired" }),
+            entry("go", "acp-go", null, {
+              displayName: "OpenCode Go",
+              failure: "Go usage API returned 500.",
+            }),
+            entry("claude", "claude-code", { status: "unauthenticated" }),
+            entry("x", "acp-x", { status: "not_installed" }),
+            entry("pending", "acp-y", null),
+          ]),
+        ],
+      },
+      NOW,
+    );
+    expect(
+      groups.sections.map((s) => [
+        s.key,
+        s.accounts[0]!.state,
+        s.accounts[0]!.message,
+      ]),
+    ).toEqual([
+      ["codex", "error", "Session expired"],
+      ["acp-go", "error", "Go usage API returned 500."],
+    ]);
+  });
+
+  it("reports a source whose inventory failed with nothing listed", () => {
+    const groups = groupUsage(
+      {
+        machines: [
+          machine("source:pool", [], {
+            error: "Usage resources could not be listed.",
+          }),
+          host("m4", [
+            entry("go", "acp-go", ok(null, [win("five-hour", 6, 2)])),
+          ]),
+        ],
+      },
+      NOW,
+    );
+    expect(groups.sourceErrors).toEqual([
+      {
+        id: "source:pool",
+        label: "Account Pooler",
+        message: "Usage resources could not be listed.",
+      },
+    ]);
+    expect(groups.sections.map((s) => s.key)).toEqual(["acp-go"]);
   });
 
   it("returns nothing for an empty or missing snapshot", () => {
     expect(groupUsage(null, NOW)).toEqual({
       sections: [],
-      badge: [],
+      sourceErrors: [],
       staleAgeMs: null,
       staleScope: null,
     });

@@ -163,8 +163,9 @@ const claudeAccounts = (observedAt: number) => [
     ]),
     { observedAt },
   ),
-  account("pool-f", "claude-code", null, {
+  account("pool-f", "claude-code", ok("f@example.com", "Pro", []), {
     accountLabel: "f@example.com",
+    observedAt: null,
   }),
 ];
 
@@ -212,12 +213,10 @@ const mwapiOk = account(
   { accountLabel: "MWAPI" },
 );
 
-const mwapiError = account(
-  "sub2api-mwapi",
-  "acp-mwapi",
-  { status: "error", message: "key command failed" },
-  { accountLabel: "MWAPI", failure: "key command failed" },
-);
+const mwapiError = account("sub2api-mwapi", "acp-mwapi", null, {
+  accountLabel: "MWAPI",
+  failure: "key command failed",
+});
 
 const fresh = STORY_NOW - minutes(2);
 const stale = STORY_NOW - minutes(47);
@@ -265,7 +264,10 @@ export const newAccountSnapshot: UsageSnapshot = {
   machines: [
     pool([
       ...codexAccounts(fresh).slice(0, 1),
-      account("pool-n", "codex", null, { accountLabel: "n@example.com" }),
+      account("pool-n", "codex", ok("n@example.com", "Plus", []), {
+        accountLabel: "n@example.com",
+        observedAt: null,
+      }),
     ]),
   ],
 };
@@ -281,17 +283,25 @@ export const sourceErrorSnapshot: UsageSnapshot = {
           window("weekly", 12, hm(122)),
         ]),
       ),
-      account(
-        "pool-x",
-        "claude-code",
-        { status: "error", message: "token refresh failed" },
-        {
-          accountLabel: "x@example.com",
-          failure: "token refresh failed",
-        },
-      ),
+      account("pool-x", "claude-code", null, {
+        accountLabel: "x@example.com",
+        failure:
+          "Usage could not be collected for this account. Try refreshing usage.",
+      }),
     ]),
     keys([mwapiError]),
+    host([
+      account("m4-opencode-go", "acp-opencode-go", null, {
+        failure: "Go usage API returned 500.",
+      }),
+    ]),
+    {
+      id: "source:team-keys",
+      displayName: "Team keys",
+      status: "connected",
+      providers: [],
+      error: "Usage resources could not be listed.",
+    },
   ],
 };
 

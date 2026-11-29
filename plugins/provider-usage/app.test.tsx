@@ -260,8 +260,17 @@ describe("provider usage footer disclosure", () => {
     expect(slot.getByRole("tooltip").textContent).toContain(
       "Full. Back in 12h",
     );
+    const hostEscape = vi.fn();
+    const hostListener = (event: KeyboardEvent) => {
+      if (event.key === "Escape") hostEscape();
+    };
+    window.addEventListener("keydown", hostListener);
     fireEvent.keyDown(fullSlot, { key: "Escape" });
     await waitFor(() => expect(slot.queryByRole("tooltip")).toBeNull());
+    expect(hostEscape).not.toHaveBeenCalled();
+    fireEvent.keyDown(fullSlot, { key: "Escape" });
+    expect(hostEscape).toHaveBeenCalledOnce();
+    window.removeEventListener("keydown", hostListener);
 
     fireEvent.click(
       slot.getByRole("button", { name: "Collapse provider usage" }),
@@ -352,11 +361,88 @@ describe("provider usage footer disclosure", () => {
   }, 15_000);
 });
 
+it.each([false, true])(
+  "shows a source whose first inventory failed (other sources working: %s)",
+  async (withOther) => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json({
+          ok: true,
+          result: {
+            machines: [
+              ...(withOther
+                ? [
+                    {
+                      id: "m4",
+                      displayName: "M4",
+                      status: "connected",
+                      providers: [
+                        entry(
+                          "go",
+                          "acp-opencode-go",
+                          "OpenCode Go",
+                          {
+                            status: "ok",
+                            accountEmail: null,
+                            planLabel: null,
+                            windows: [
+                              {
+                                label: "Five-hour limit",
+                                kind: "five-hour",
+                                usedPercent: 18,
+                                resetsAt: null,
+                                cost: null,
+                              },
+                            ],
+                          },
+                          { scope: "host" },
+                        ),
+                      ],
+                      error: null,
+                    },
+                  ]
+                : []),
+              {
+                id: "source:pool",
+                displayName: "Account Pooler",
+                status: "connected",
+                providers: [],
+                error: "Usage resources could not be listed.",
+              },
+            ],
+          },
+        }),
+      ),
+    );
+    const app = await loadPluginApp(() => import("./app"));
+    const mounted = await mountPluginContentScripts(app, {
+      pluginId: "bb--provider-usage",
+    });
+    const item = app.experimentalSidebarFooterItems[0];
+    if (item?.kind !== "disclosure") throw new Error("missing disclosure");
+    const slot = renderSlot(
+      item,
+      { dismiss: vi.fn() },
+      { pluginId: "bb--provider-usage" },
+    );
+    await waitFor(() =>
+      expect(
+        slot.getByText("Account Pooler · Usage resources could not be listed."),
+      ).toBeTruthy(),
+    );
+    expect(slot.queryByText(/No accounts report usage yet/u)).toBeNull();
+    expect(slot.queryByText("18%") !== null).toBe(withOther);
+    await mounted.lifecycle.dispose();
+  },
+);
+
 it.each([
   ["empty", "No accounts report usage yet."],
   ["expired", "Usage unavailable · Session expired"],
   ["unauthenticated", "Usage unavailable · Signed out"],
   ["no-limits", "No usage limits reported for this plan."],
+  ["not-observed", "No reading yet"],
   ["source-error", "Couldn’t refresh. Showing last update."],
 ] as const)("renders the %s shared-source state", async (state, expected) => {
   const usage: UsageProvider["usage"] =
@@ -367,7 +453,7 @@ it.each([
           accountEmail: "review@example.com",
           planLabel: null,
           windows:
-            state === "no-limits"
+            state === "no-limits" || state === "not-observed"
               ? []
               : [
                   {
@@ -389,6 +475,7 @@ it.each([
     signInHint: "Sign in to this account in the source plugin’s settings.",
     expiredHint: "Sign in again in the source plugin’s settings.",
     usage,
+    observedAt: state === "not-observed" ? null : Date.now() - 60_000,
   };
   vi.stubGlobal(
     "fetch",

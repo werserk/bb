@@ -5,8 +5,10 @@ import {
   budgetTip,
   countTip,
   resetTip,
+  sentence,
   slotTip,
   staleMarkerTip,
+  windowResetLine,
 } from "./usage-copy.js";
 import {
   budgetWindow,
@@ -53,7 +55,7 @@ describe("tooltip copy", () => {
       expect.stringMatching(/^Full\. Back in 12h 8m \(.+\)$/u),
     ]);
     expect(slotTip(f!, "7d", STORY_NOW)).toEqual([
-      "f@example.com",
+      "f@example.com · Pro",
       "7d window",
       "No reading yet: the account was just added.",
     ]);
@@ -112,7 +114,41 @@ describe("tooltip copy", () => {
     expect(budgetErrorTip(failing.accounts[0]!)).toEqual([
       "MWAPI",
       "Budget unavailable",
-      "key command failed. Fix it in the source plugin’s settings.",
+      "key command failed.",
+      "Fix it in the source plugin’s settings.",
     ]);
+  });
+
+  it("ends source messages with exactly one period", () => {
+    expect(sentence("key command failed")).toBe("key command failed.");
+    expect(sentence("Usage resources could not be listed.")).toBe(
+      "Usage resources could not be listed.",
+    );
+    const section = quota(sourceErrorSnapshot, "claude-code");
+    const failing = section.rows[0]!.slots.find(
+      (slot) => slot.account.id === "pool-x",
+    )!;
+    const lines = slotTip(failing, "5h", STORY_NOW);
+    expect(lines.at(-1)).toBe(
+      "Unavailable: Usage could not be collected for this account. Try refreshing usage.",
+    );
+    expect(lines.join("\n")).not.toContain("..");
+  });
+
+  it("says a passed reset is due instead of back in now", () => {
+    const window = {
+      key: "weekly",
+      short: "7d",
+      label: "Weekly limit",
+      kind: "weekly" as const,
+      model: null,
+      usedPercent: 100,
+      resetsAt: new Date(STORY_NOW - 600_000).toISOString(),
+      cost: null,
+      full: false,
+    };
+    expect(windowResetLine(window, STORY_NOW)).toBe(
+      "Reset due. Waiting for a fresh reading.",
+    );
   });
 });

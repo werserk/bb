@@ -14,6 +14,10 @@ import type {
 
 export type TipLines = [string, ...string[]];
 
+export function sentence(text: string): string {
+  return /[.!?…]$/u.test(text.trim()) ? text.trim() : `${text.trim()}.`;
+}
+
 function accountTitle(account: GroupedAccount): string {
   return account.planLabel === null
     ? account.label
@@ -27,7 +31,12 @@ function percent(value: number): string {
 function at(iso: string | null, now: number): string {
   const until = formatUntil(iso, now);
   const clock = formatClock(iso, now);
-  return clock === null ? `in ${until}` : `in ${until} (${clock})`;
+  const when = until === "now" ? "now" : `in ${until}`;
+  return clock === null ? when : `${when} (${clock})`;
+}
+
+function resetDue(iso: string | null, now: number): boolean {
+  return iso !== null && Date.parse(iso) <= now;
 }
 
 export function staleLine(account: GroupedAccount, now: number): string | null {
@@ -46,6 +55,8 @@ function failureLine(account: GroupedAccount): string | null {
 }
 
 export function windowResetLine(window: GroupedWindow, now: number): string {
+  if (resetDue(window.resetsAt, now))
+    return "Reset due. Waiting for a fresh reading.";
   if (window.full)
     return window.resetsAt === null
       ? "Full. Return time not reported."
@@ -76,7 +87,7 @@ export function slotTip(
       slot.reason === "new"
         ? "No reading yet: the account was just added."
         : slot.reason === "error"
-          ? `Unavailable: ${account.message ?? "usage could not be read"}.`
+          ? `Unavailable: ${sentence(account.message ?? "usage could not be read")}`
           : "Not reported by the provider.",
     );
   } else {
@@ -201,6 +212,7 @@ export function budgetErrorTip(account: GroupedAccount): TipLines {
     : [
         account.label,
         "Budget unavailable",
-        `${account.message ?? "The source reported an error"}. Fix it in the source plugin’s settings.`,
+        sentence(account.message ?? "The source reported an error"),
+        "Fix it in the source plugin’s settings.",
       ];
 }
