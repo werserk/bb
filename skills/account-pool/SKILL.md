@@ -20,6 +20,11 @@ To pin a thread to one account or see which account serves it, use
 `bb pool thread show|set|accounts|events <thread-id>` (agents pass
 `"$BB_THREAD_ID"`); `docs/THREAD_ACCOUNT_V1.md` in the plugin has the rules.
 
+To send an account's traffic through its own HTTP proxy lane, use
+`bb pool account egress <id> <http://host:port|none>`, `--egress <url>` on
+`account add`, and `bb pool config set egress required|optional`; see the
+per-account egress section in the routing reference before changing them.
+
 For account login, secret handling, quota refresh, routing settings,
 ordering, or failover, read
 [references/accounts-and-routing.md](references/accounts-and-routing.md).

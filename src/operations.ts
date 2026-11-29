@@ -9,11 +9,19 @@ import type {
 import type { AccountAddInput } from "./contracts.js";
 import type { AccountPoolHub } from "./hub.js";
 import type {
+  AccountStage,
   AccountStore,
   HubTokenStore,
   QuotaStore,
   RoutingStore,
 } from "./store.js";
+import { LOGIN_LANE_REQUIRED, type EgressStore } from "./egress.js";
+import {
+  parseEgressProxy,
+  sharedLanes,
+  type EgressMode,
+  type EgressStatus,
+} from "./egress-contract.js";
 import type { ClaudeOAuthAccount } from "./oauth-login.js";
 import type { CodexDeviceAccount } from "./codex-device-login.js";
 
@@ -37,6 +45,7 @@ export class PoolOperations {
     private readonly hub: AccountPoolHub,
     private readonly hubTokens: HubTokenStore,
     private readonly routing: RoutingStore,
+    private readonly egress: EgressStore,
     private readonly listHosts: () => Promise<PoolHost[]>,
     private readonly providerStates: (
       hostId: string,
@@ -61,6 +70,7 @@ export class PoolOperations {
   // API keys only. OAuth accounts come from the hub's own logins (addOAuth,
   // addCodexOAuth); a CLI's live login is never imported.
   async add(input: AccountAddInput): Promise<Account> {
+    const stage = this.stageLane(input.egressProxy);
     const account = await this.accounts.add(
       {
         provider: input.provider,
@@ -76,13 +86,18 @@ export class PoolOperations {
         priority: input.priority,
       },
       { kind: "api-key", apiKey: input.source.apiKey },
+      stage,
     );
     this.onAccountsChanged();
     await this.onAccountEnabled(account.id);
     return account;
   }
 
-  async addOAuth(authenticated: ClaudeOAuthAccount): Promise<Account> {
+  async addOAuth(
+    authenticated: ClaudeOAuthAccount,
+    egressProxy: string | null,
+  ): Promise<Account> {
+    const stage = this.stageLane(egressProxy);
     const account = await this.accounts.add(
       {
         provider: "claude",
@@ -101,6 +116,7 @@ export class PoolOperations {
         refreshToken: authenticated.refreshToken,
         expiresAt: authenticated.expiresAt,
       },
+      stage,
     );
     this.onAccountsChanged();
     await this.onAccountEnabled(account.id);
@@ -109,7 +125,9 @@ export class PoolOperations {
 
   async addCodexOAuth(
     authenticated: CodexDeviceAccount,
+    egressProxy: string | null,
   ): Promise<AccountSummary> {
+    const stage = this.stageLane(egressProxy);
     const account = await this.accounts.add(
       {
         provider: "codex",
@@ -130,6 +148,7 @@ export class PoolOperations {
         idToken: authenticated.idToken,
         expiresAt: authenticated.expiresAt,
       },
+      stage,
     );
     this.onAccountsChanged();
     await this.onAccountEnabled(account.id);
@@ -140,6 +159,19 @@ export class PoolOperations {
     return summary;
   }
 
+  private stageLane(egressProxy: string | null): AccountStage | undefined {
+    const lane = egressProxy === null ? null : parseEgressProxy(egressProxy);
+    if (lane === null) {
+      if (this.egress.mode() === "required")
+        throw new Error(LOGIN_LANE_REQUIRED);
+      return undefined;
+    }
+    return {
+      before: (account) => this.egress.setLane(account.id, lane),
+      undo: (account) => this.egress.setLane(account.id, null),
+    };
+  }
+
   async list(): Promise<AccountSummary[]> {
     return (await this.status()).accounts;
   }
@@ -148,9 +180,30 @@ export class PoolOperations {
     const removed = await this.accounts.remove(id);
     if (removed) {
       this.quotas.remove(id);
+      await this.egress.setLane(id, null);
       this.onAccountsChanged();
     }
     return removed;
+  }
+
+  async setEgress(
+    id: string,
+    egressProxy: string | null,
+  ): Promise<AccountSummary | null> {
+    if ((await this.accounts.get(id)) === null) return null;
+    await this.egress.setLane(id, egressProxy);
+    this.onAccountsChanged();
+    return (await this.list()).find((account) => account.id === id) ?? null;
+  }
+
+  async egressStatus(): Promise<EgressStatus> {
+    return (await this.status()).egress;
+  }
+
+  async setEgressMode(mode: EgressMode): Promise<EgressStatus> {
+    await this.egress.setMode(mode);
+    this.onAccountsChanged();
+    return this.egressStatus();
   }
 
   async enable(id: string): Promise<Account | null> {
@@ -223,6 +276,10 @@ export class PoolOperations {
       })),
       routing: { claude, codex },
       parent: await this.parentStatus(),
+      egress: {
+        mode: this.egress.mode(),
+        sharedLanes: sharedLanes(status.accounts),
+      },
     };
   }
 
@@ -280,6 +337,7 @@ export class PoolOperations {
       if (
         !account.enabled ||
         account.provider !== provider ||
+        !this.egress.canEgress(account.id) ||
         (account.provider === "claude" &&
           this.quotas.get(account.id).accessBlocked !== null)
       )

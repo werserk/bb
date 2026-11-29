@@ -59,6 +59,12 @@ import {
   type ParentPool,
 } from "./parent-pool.js";
 import { createHub } from "./hub.js";
+import {
+  EgressStore,
+  createEgressTransport,
+  type CreateLaneFetch,
+} from "./egress.js";
+import { createEgressHandlers } from "./egress-rpc.js";
 import { PROVIDER_UPSTREAMS, type ProviderUpstreams } from "./upstreams.js";
 import {
   CUSTOM_HEADERS_ENV,
@@ -91,6 +97,7 @@ const FORMER_UPSTREAM_DEFAULTS: Readonly<Record<string, string>> = {
 
 export interface AccountPoolPluginOptions {
   fetch?: typeof fetch;
+  createLaneFetch?: CreateLaneFetch;
   now?: () => number;
   env?: NodeJS.ProcessEnv;
   availabilityTtlMs?: number;
@@ -371,7 +378,21 @@ export function createAccountPoolPlugin(
     const quotas = new QuotaStore(db);
     const transport =
       options.fetch === undefined ? createUpstreamTransport() : null;
-    const upstreamFetch = options.fetch ?? transport?.fetch;
+    const upstreamFetch: typeof fetch =
+      options.fetch ?? transport?.fetch ?? fetch;
+    const egressStore = new EgressStore(bb.storage.kv, (message) =>
+      bb.log.warn(message),
+    );
+    await egressStore.load();
+    const egress = createEgressTransport({
+      store: egressStore,
+      defaultFetch: upstreamFetch,
+      createLaneFetch: options.createLaneFetch,
+    });
+    const loginEgress = {
+      required: () => egressStore.mode() === "required",
+      fetchVia: egress.fetchVia,
+    };
     const hub = createHub({
       accounts,
       quotas,
@@ -397,7 +418,12 @@ export function createAccountPoolPlugin(
         }
       },
       getSettings: () => currentSettings,
-      fetch: upstreamFetch,
+      egress: {
+        fetchFor: (account) => egress.fetchFor(account),
+        canEgress: (account) => egressStore.canEgress(account.id),
+        laneOf: (accountId) => egressStore.laneOf(accountId),
+      },
+      parentFetch: upstreamFetch,
       now,
       refreshUrl: options.refreshUrl,
       codexRefreshUrl: options.codexRefreshUrl,
@@ -422,18 +448,19 @@ export function createAccountPoolPlugin(
         else bb.log.warn(message);
       },
     });
-    if (transport !== null) {
-      bb.onDispose(async () => {
+    bb.onDispose(async () => {
+      if (transport !== null) {
         await hub.stop();
         await transport.destroy();
-      });
-    }
+      }
+      await egress.destroy();
+    });
     const availability =
       parentPool === null
         ? null
         : new ParentAvailability({
             parent: parentPool,
-            fetch: upstreamFetch ?? fetch,
+            fetch: upstreamFetch,
             now,
             ...(options.availabilityTtlMs === undefined
               ? {}
@@ -457,6 +484,7 @@ export function createAccountPoolPlugin(
       hub,
       hubTokens,
       routing,
+      egressStore,
       async () => {
         const hosts = await bb.sdk.hosts.list();
         hostRoles.project(hosts.map((host) => host.id));
@@ -474,18 +502,20 @@ export function createAccountPoolPlugin(
           : null,
     );
     const login = new ClaudeOAuthLogin({
-      fetch: upstreamFetch,
+      egress: loginEgress,
       now,
       authorizeUrl: options.oauthAuthorizeUrl,
       tokenUrl: options.oauthTokenUrl,
       profileUrl: options.oauthProfileUrl,
-      addAccount: (authenticated) => operations.addOAuth(authenticated),
+      addAccount: (authenticated, egressProxy) =>
+        operations.addOAuth(authenticated, egressProxy),
     });
     const codexLogin = new CodexDeviceLogin({
-      fetch: upstreamFetch,
+      egress: loginEgress,
       now,
       authBaseUrl: options.codexAuthBaseUrl,
-      addAccount: (authenticated) => operations.addCodexOAuth(authenticated),
+      addAccount: (authenticated, egressProxy) =>
+        operations.addCodexOAuth(authenticated, egressProxy),
     });
     if ((await accounts.list()).every((account) => !account.enabled)) {
       bb.status.needsConfiguration(
@@ -567,7 +597,12 @@ export function createAccountPoolPlugin(
     const threadAccounts = new ThreadAccounts({
       policies,
       audit,
-      listAccounts: () => accounts.list(),
+      listAccounts: async () =>
+        (await accounts.list()).map((account) =>
+          egressStore.canEgress(account.id)
+            ? account
+            : { ...account, enabled: false },
+        ),
       quota: (accountId) => quotas.get(accountId),
       now,
       getThread,
@@ -636,6 +671,7 @@ export function createAccountPoolPlugin(
         createHostRoleHandlers(hostRoles),
         createPassHandlers(passes),
         createAuditHandlers(audit),
+        createEgressHandlers(operations),
       ),
     );
     registerPoolCli(

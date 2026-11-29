@@ -1,3 +1,4 @@
+import { egressStatusSchema } from "./egress-contract.js";
 import { accountStatus } from "./quota.js";
 import {
   retryAvailabilityMethod,
@@ -677,7 +678,9 @@ describe("Account Pool plugin", () => {
     ).toEqual(accountPoolConfigSchema.parse({}));
     const cliGet = await host.harness.behavior.runCli(["config"]);
     expect(cliGet.exitCode).toBe(0);
-    expect(cliGet.stdout).toBe("switchThreshold: 0.98\nparentMode: proxy\n");
+    expect(cliGet.stdout).toBe(
+      "switchThreshold: 0.98\nparentMode: proxy\negress: optional\n",
+    );
 
     const cliSet = await host.harness.behavior.runCli([
       "config",
@@ -1666,9 +1669,10 @@ describe("Account Pool plugin", () => {
       "--json",
     ]);
     const listed = z
-      .object({ accounts: z.array(accountSummarySchema) })
+      .object({ accounts: z.array(accountSummarySchema), egress: egressStatusSchema })
       .strict()
       .parse(JSON.parse(list.stdout));
+    expect(listed.egress).toEqual({ mode: "optional", sharedLanes: [] });
     const account = listed.accounts[0];
     if (account === undefined) throw new Error("CLI account was not listed.");
     expect(account).toMatchObject({ label: "Claude API key", priority: 100 });

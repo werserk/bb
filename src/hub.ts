@@ -62,6 +62,12 @@ import {
 // thread (thread pass) or the model catalog (catalog pass).
 export type HubPrincipal = { kind: "host"; hostId: string } | PassPrincipal;
 
+export interface HubEgress {
+  fetchFor(account: Account): typeof fetch;
+  canEgress(account: Account): boolean;
+  laneOf(accountId: string): string | null;
+}
+
 export interface HubPasses {
   verify(presented: string): Promise<PassPrincipal | null>;
 }
@@ -140,7 +146,8 @@ interface HubOptions {
   onThreadAccountChanged: (threadId: string) => void;
   getSettings: () => AccountPoolConfig;
   adapters: ReadonlyMap<PoolProvider, ProviderAdapter>;
-  fetch: typeof fetch;
+  egress: HubEgress;
+  parentFetch: typeof fetch;
   now: () => number;
   drainTimeoutMs: number;
   refreshDrainTimeoutMs: number;
@@ -309,6 +316,10 @@ export class AccountPoolHub {
     ) {
       throw new Error("Ping requires an enabled local Claude account.");
     }
+    if (!this.options.egress.canEgress(account))
+      throw new Error(
+        "Ping refused: egress is required and this account has no egress lane.",
+      );
     const signal = AbortSignal.any([
       AbortSignal.timeout(30_000),
       this.stopped.signal,
@@ -336,7 +347,8 @@ export class AccountPoolHub {
       !this.accepting ||
       current === null ||
       (!diagnostic && !current.enabled) ||
-      current.provider !== "claude"
+      current.provider !== "claude" ||
+      !this.options.egress.canEgress(current)
     ) {
       throw new Error("The target account is no longer available.");
     }
@@ -503,7 +515,7 @@ export class AccountPoolHub {
           ? undefined
           : await request.arrayBuffer();
       const response = await this.options
-        .fetch(`${parent.baseUrl}${routePath}${search}`, {
+        .parentFetch(`${parent.baseUrl}${routePath}${search}`, {
           method: request.method,
           headers: parentRequestHeaders(request.headers, parent.token),
           ...(body === undefined ? {} : { body }),
@@ -538,6 +550,7 @@ export class AccountPoolHub {
       (account) =>
         account.enabled &&
         account.kind === "oauth" &&
+        this.options.egress.canEgress(account) &&
         (accountId === undefined || account.id === accountId),
     );
     await Promise.all(
@@ -563,7 +576,8 @@ export class AccountPoolHub {
         !candidateIds.has(account.id) ||
         attempted.has(account.id) ||
         !account.enabled ||
-        account.kind !== "oauth"
+        account.kind !== "oauth" ||
+        !this.options.egress.canEgress(account)
       )
         return false;
       const quota = this.options.quotas.get(account.id);
@@ -584,6 +598,7 @@ export class AccountPoolHub {
     recoverError = false,
   ): Promise<void> {
     const adapter = this.adapter(account.provider);
+    if (!this.options.egress.canEgress(account)) return;
     if ((this.inFlightByAccount.get(account.id) ?? 0) > 0) return;
     const running = this.usageRefreshes.get(account.id);
     if (running !== undefined) return running;
@@ -623,7 +638,7 @@ export class AccountPoolHub {
           ),
         accounts: this.options.accounts,
         quotas: this.options.quotas,
-        fetch: this.options.fetch,
+        fetch: this.options.egress.fetchFor(account),
         now: this.options.now,
       })
       .catch(async (error: unknown) => {
@@ -691,7 +706,7 @@ export class AccountPoolHub {
     }
   }
 
-  async status(): Promise<Omit<PoolStatus, "routing" | "parent">> {
+  async status(): Promise<Omit<PoolStatus, "routing" | "parent" | "egress">> {
     const settings = this.options.getSettings();
     const now = this.options.now();
     const accounts = (await this.options.accounts.list()).sort(
@@ -711,6 +726,7 @@ export class AccountPoolHub {
           lastUsedHostName: null,
           ...quotaFields,
           inFlight: this.inFlightByAccount.get(account.id) ?? 0,
+          egressProxy: this.options.egress.laneOf(account.id),
           status: accountStatus(account, quota, settings.switchThreshold, now),
         };
       }),
@@ -1026,8 +1042,7 @@ export class AccountPoolHub {
             if (!(error instanceof UpstreamConnectionError)) throw error;
             failure = {
               status: 502,
-              message:
-                "Account Pooler could not reach " + adapter.upstreamName + ".",
+              message: this.connectionFailure(selected.account, adapter),
               headers: {},
             };
             break;
@@ -1339,7 +1354,10 @@ export class AccountPoolHub {
   }> {
     const account = await this.options.accounts.get(accountId);
     let quota = account === null ? null : this.options.quotas.get(accountId);
-    let state = namedAccountState(account, quota, family, this.options.now());
+    let state: NamedAccountState =
+      account !== null && !this.options.egress.canEgress(account)
+        ? "unavailable"
+        : namedAccountState(account, quota, family, this.options.now());
     if (state === "limit" && refresh && account !== null && account.kind === "oauth") {
       await this.refreshAccountUsage(account, EXHAUSTED_USAGE_REFRESH_INTERVAL_MS);
       quota = this.options.quotas.get(accountId);
@@ -1491,7 +1509,12 @@ export class AccountPoolHub {
     const now = this.options.now();
     const threshold = this.options.getSettings().switchThreshold;
     const available = accounts
-      .filter((account) => account.provider === provider && account.enabled)
+      .filter(
+        (account) =>
+          account.provider === provider &&
+          account.enabled &&
+          this.options.egress.canEgress(account),
+      )
       .map((account) => ({
         account,
         quota: this.options.quotas.get(account.id),
@@ -1754,7 +1777,7 @@ export class AccountPoolHub {
                 secret,
                 accounts: this.options.accounts,
                 quotas: this.options.quotas,
-                fetch: this.options.fetch,
+                fetch: this.options.egress.fetchFor(account),
                 now: this.options.now,
                 forceRefresh,
               });
@@ -1839,8 +1862,8 @@ export class AccountPoolHub {
       new Uint8Array(upstreamBody).set(body);
       const url = adapter.upstreamUrl(request, account);
       const headers = adapter.requestHeaders(request.headers, account, secret);
-      const response = await this.options
-        .fetch(url, {
+      const response = await this.options.egress
+        .fetchFor(account)(url, {
           method: request.method,
           headers,
           ...(request.method === "GET" || request.method === "HEAD"
@@ -1928,7 +1951,7 @@ export class AccountPoolHub {
     const parent = this.options.getParentRoute();
     if (parent !== null) {
       try {
-        const response = await this.options.fetch(
+        const response = await this.options.parentFetch(
           `${parent.baseUrl}/retry-availability?provider=${provider}&family=${family}`,
           {
             headers: { [HUB_TOKEN_HEADER]: parent.token },
@@ -1969,9 +1992,13 @@ export class AccountPoolHub {
     family: ModelFamily,
     threshold = this.options.getSettings().switchThreshold,
   ): RetryAvailability {
-    const enabled = accounts.filter((account) => account.enabled);
-    if (enabled.length === 0)
+    if (!accounts.some((account) => account.enabled))
       return { kind: "unavailable", reason: "no-enabled-account" };
+    const enabled = accounts.filter(
+      (account) => account.enabled && this.options.egress.canEgress(account),
+    );
+    if (enabled.length === 0)
+      return { kind: "unavailable", reason: "no-egress-lane" };
     const now = this.options.now();
     const resets: number[] = [];
     let unknown = false;
@@ -2008,6 +2035,13 @@ export class AccountPoolHub {
         };
   }
 
+  private connectionFailure(account: Account, adapter: ProviderAdapter): string {
+    const lane = this.options.egress.laneOf(account.id);
+    return lane === null
+      ? "Account Pooler could not reach " + adapter.upstreamName + "."
+      : `Account Pooler could not reach ${adapter.upstreamName} through egress lane ${lane}: no account with a working egress lane answered, and the request was not sent directly.`;
+  }
+
   private noEligibleResponse(
     accounts: readonly Account[],
     family: ModelFamily,
@@ -2017,6 +2051,16 @@ export class AccountPoolHub {
       return adapter.errorResponse(
         503,
         "Account Pooler has no enabled account",
+      );
+    }
+    if (
+      !accounts.some(
+        (account) => account.enabled && this.options.egress.canEgress(account),
+      )
+    ) {
+      return adapter.errorResponse(
+        503,
+        "Account Pooler has no account with a working egress lane: egress is required and no enabled account has a lane. The request was not sent.",
       );
     }
     const now = this.options.now();
@@ -2105,7 +2149,8 @@ export function createHub(options: {
   audit?: (entry: AuditInput) => void;
   onThreadAccountChanged?: (threadId: string) => void;
   getSettings: () => AccountPoolConfig;
-  fetch?: typeof fetch;
+  egress: HubEgress;
+  parentFetch: typeof fetch;
   now?: () => number;
   refreshUrl?: string;
   codexRefreshUrl?: string;
@@ -2158,7 +2203,8 @@ export function createHub(options: {
     onThreadAccountChanged: options.onThreadAccountChanged ?? (() => {}),
     getSettings: options.getSettings,
     adapters,
-    fetch: options.fetch ?? fetch,
+    egress: options.egress,
+    parentFetch: options.parentFetch,
     now: options.now ?? Date.now,
     drainTimeoutMs: options.drainTimeoutMs ?? 60_000,
     refreshDrainTimeoutMs:

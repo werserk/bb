@@ -96,6 +96,7 @@ function summary(account: CodexDeviceAccount): AccountSummary {
     heldUntil: null,
     error: null,
     inFlight: 0,
+    egressProxy: null,
     status: "ready",
   };
 }

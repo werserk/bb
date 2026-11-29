@@ -87,6 +87,7 @@ function account(overrides: Partial<AccountSummary> = {}): AccountSummary {
     heldUntil: null,
     error: null,
     inFlight: 0,
+    egressProxy: null,
     status: "ready",
     ...overrides,
   };
@@ -104,6 +105,7 @@ function status(accounts: AccountSummary[] = [account()]): PoolStatus {
     accounts,
     routing: { claude: true, codex: true },
     parent: null,
+    egress: { mode: "optional", sharedLanes: [] },
   };
 }
 

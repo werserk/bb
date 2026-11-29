@@ -14,7 +14,18 @@ The hub serves Anthropic Messages and OpenAI Responses endpoints. Routed provide
 
 The pool waits once on the same account for short temporary rate limits. Longer holds return Retry-After for pinned conversations while new conversations can advance. A model-family limit detours requests for that family without moving the session’s main pin or the provider cursor. The pool commits a new account after a successful response; a failed attempt across every account retains the previous binding. The current account and session pins survive hub restarts. Session pins expire after 65 idle minutes, with the 4,096 most recently used pins retained.
 
-The pool uses HTTP/1.1 and honors standard proxy environment variables. Connection failures log error codes without credentials or request contents.
+The pool uses HTTP/1.1 and honors standard proxy environment variables, except for accounts with an egress lane (below). Connection failures log error codes without credentials or request contents.
+
+## Per-account egress
+
+An account can have its own egress lane: an HTTP proxy, written `http://host:port` with no credentials, path or query (for example `http://127.0.0.1:18101` to `http://127.0.0.1:18104`, the local ends of tunnels to the lanes). Every request made for that account goes only through its lane: inference, ping, OAuth token refresh, usage and profile reads, and the token exchange and profile read of its login. A lane that is down fails the request; the pool never falls back to a direct connection or to the proxy environment variables. Requests to a parent pool are not per-account and keep the machine's own connection.
+
+- `bb pool account egress <id> <http://host:port|none>` sets or clears a lane; the next request uses the change. `bb pool account add ... --egress <url>` gives a new account its lane before the account is enabled or used, for API keys, Claude browser logins and Codex device logins alike.
+- `bb pool config set egress required|optional` sets the mode; `optional` is the default. Under `required`, an account without a lane is never contacted: it is not selected, not polled for usage, cannot be pinged, and is not marked in error. A login or API-key add without `--egress` is refused.
+- Under `required`, threads stay routed to the pool even when no account has a lane. Their requests then fail with a pool error naming the egress cause ("no account with a working egress lane"), and Provider Retry sees the reason `no-egress-lane`; threads never fall back to the machine's own login.
+- `bb pool account list`, `bb pool status` and `bb pool config` show each account's lane and the mode, and warn when two accounts share a lane, since the provider then sees them leave from one address.
+- The browser sign-in page (Claude) and the device-code page (Codex) open in the owner's own browser and see that browser's IP address, not the lane's; only the pool's own requests use the lane.
+- Lanes and the mode are stored under their own keys, outside the account records and the config. Removing an account removes its lane. Rollback: `bb pool config set egress optional`, then reinstall the previous build, which ignores the stored lanes.
 
 ## Per-project account order
 
@@ -39,7 +50,7 @@ Experimental: routing, storage, and CLI may change.
 
 ## For agents
 
-`bb pool account add|list|remove|enable|disable|priority|reorder`, `bb pool status`, `bb pool routing <claude|codex> [--off]`, `bb pool config`, `bb pool config set`, `bb pool parent [proxy|isolate]`, `bb pool token rotate`, `bb pool pass list|revoke`, `bb pool audit`, `bb pool thread show|set|accounts|events|list`, `bb pool bypass <thread-id>`, and `bb pool project-priority list|set|clear`. Every command takes `--json` and `--help`; `bb pool --help` lists the commands and `bb pool <command> --help` prints its arguments, options, and rules.
+`bb pool account add|list|remove|enable|disable|priority|reorder|egress`, `bb pool status`, `bb pool routing <claude|codex> [--off]`, `bb pool config`, `bb pool config set` (including `egress required|optional`), `bb pool parent [proxy|isolate]`, `bb pool token rotate`, `bb pool pass list|revoke`, `bb pool audit`, `bb pool thread show|set|accounts|events|list`, `bb pool bypass <thread-id>`, and `bb pool project-priority list|set|clear`. Every command takes `--json` and `--help`; `bb pool --help` lists the commands and `bb pool <command> --help` prints its arguments, options, and rules.
 
 ## Targeted Claude ping
 
