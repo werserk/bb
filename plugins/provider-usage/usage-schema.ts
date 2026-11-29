@@ -18,8 +18,6 @@ export const usageWindowSchema = z.strictObject({
   usedPercent: z.number(),
   resetsAt: z.nullable(nonemptyStringSchema),
   cost: z.nullable(costSchema),
-  // Optional fields below are additive: older fixtures and the settings page
-  // do not need them; the footer popover groups by them.
   kind: z.optional(usageWindowKindSchema),
   model: z.optional(z.nullable(nonemptyStringSchema)),
 });
@@ -62,13 +60,9 @@ export const usageProviderSchema = z.strictObject({
   signInHint: nonemptyStringSchema,
   expiredHint: nonemptyStringSchema,
   usage: z.nullable(providerUsageSchema),
-  /** Where the account lives: a shared source (pool) or one machine. */
   scope: z.optional(z.enum(["shared", "host"])),
-  /** Provider-issued account identity; null when unknown (never merged). */
   accountKey: z.optional(z.nullable(nonemptyStringSchema)),
-  /** Last successful measurement, epoch ms; null when never observed. */
   observedAt: z.optional(z.nullable(z.number())),
-  /** Why the latest refresh failed; usage keeps the last good measurement. */
   failure: z.optional(z.nullable(nonemptyStringSchema)),
 });
 
@@ -95,18 +89,6 @@ export type UsageWindowKind = z.infer<typeof usageWindowKindSchema>;
 export type UsageProvider = z.infer<typeof usageProviderSchema>;
 export type UsageMachine = z.infer<typeof usageMachineSchema>;
 export type UsageSnapshot = z.infer<typeof usageSnapshotSchema>;
-
-export function providerUsageTone(
-  provider: UsageProvider,
-): "warning" | "critical" | null {
-  if (provider.usage?.status !== "ok") return null;
-  const usedPercent = Math.max(
-    0,
-    ...provider.usage.windows.map((window) => window.usedPercent),
-  );
-  if (usedPercent >= 95) return "critical";
-  return usedPercent >= 80 ? "warning" : null;
-}
 
 export function selectUsageMachine(
   machines: UsageMachine[],
