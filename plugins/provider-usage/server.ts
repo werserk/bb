@@ -21,6 +21,11 @@ import {
   type UsageResource as Resource,
 } from "./usage-source-contract.js";
 
+const REFRESH_FAILED_MESSAGE = "Usage could not be refreshed.";
+
+/** A per-account error state reported by the source, safe to display. */
+class UsageSourceError extends Error {}
+
 interface SourceResult {
   pluginId: string;
   label: string | null;
@@ -69,11 +74,14 @@ function normalizedUsage(
         status: "ok",
         accountEmail: usage.accountEmail || null,
         planLabel: usage.planLabel || null,
+        plan: usage.plan ?? null,
         windows: usage.windows.map((window) => ({
           label: window.label,
           usedPercent: window.usedPercent,
           resetsAt: window.resetsAt || null,
           cost: window.cost ?? null,
+          kind: window.kind ?? "custom",
+          model: window.model || null,
         })),
       };
     case "not_installed":
@@ -126,6 +134,7 @@ function resourceProvider(
   measurement: UsageMeasurement | undefined,
   pluginId: string,
   providers: Provider[],
+  failure: string | null,
 ): UsageProvider {
   const metadata = providers.find(
     (provider) => provider.id === resource.providerId,
@@ -152,6 +161,10 @@ function resourceProvider(
       resource.scope.kind === "shared"
         ? (measurement?.usage.accountEmail ?? resource.label)
         : null,
+    scope: resource.scope.kind,
+    accountKey: measurement?.accountKey ?? resource.accountKey ?? null,
+    observedAt: measurement?.observedAt ?? null,
+    failure,
   };
 }
 
@@ -161,7 +174,8 @@ export default function providerUsagePlugin(bb: BbPluginApi): void {
     string,
     { value: UsageMeasurement; loadedAt: number }
   >();
-  const failures = new Set<string>();
+  // Why the latest refresh of a resource failed; the last good measurement stays.
+  const failures = new Map<string, string>();
   const pending = new Map<
     string,
     { force: boolean; promise: Promise<UsageMeasurement> }
@@ -191,7 +205,9 @@ export default function providerUsagePlugin(bb: BbPluginApi): void {
       .then((raw) => {
         const value = normalizeUsageMeasurement(raw);
         if (value.usage.status === "error")
-          throw new Error("Usage could not be refreshed.");
+          throw new UsageSourceError(
+            value.usage.message || REFRESH_FAILED_MESSAGE,
+          );
         measurements.set(key, { value, loadedAt: Date.now() });
         failures.delete(key);
         return value;
@@ -298,8 +314,13 @@ export default function providerUsagePlugin(bb: BbPluginApi): void {
             return;
           try {
             await fetchResource(source.pluginId, resource.id, request.force);
-          } catch {
-            failures.add(key);
+          } catch (error) {
+            failures.set(
+              key,
+              error instanceof UsageSourceError
+                ? error.message
+                : REFRESH_FAILED_MESSAGE,
+            );
           }
         }),
       );
@@ -355,7 +376,13 @@ export default function providerUsagePlugin(bb: BbPluginApi): void {
         const key = keyOf(source.pluginId, resource.id);
         const cached = measurements.get(key);
         machine.providers.push(
-          resourceProvider(resource, cached?.value, source.pluginId, providers),
+          resourceProvider(
+            resource,
+            cached?.value,
+            source.pluginId,
+            providers,
+            failures.get(key) ?? null,
+          ),
         );
         if (source.error !== null || failures.has(key))
           machine.error = "Some usage could not be refreshed.";

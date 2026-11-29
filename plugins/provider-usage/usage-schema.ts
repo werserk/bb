@@ -6,11 +6,27 @@ const costSchema = z.strictObject({
   limitUsdCents: z.number().check(z.positive()),
 });
 
+export const usageWindowKindSchema = z.enum([
+  "five-hour",
+  "daily",
+  "weekly",
+  "custom",
+]);
+
 export const usageWindowSchema = z.strictObject({
   label: nonemptyStringSchema,
   usedPercent: z.number(),
   resetsAt: z.nullable(nonemptyStringSchema),
   cost: z.nullable(costSchema),
+  // Optional fields below are additive: older fixtures and the settings page
+  // do not need them; the footer popover groups by them.
+  kind: z.optional(usageWindowKindSchema),
+  model: z.optional(z.nullable(nonemptyStringSchema)),
+});
+
+const usagePlanSchema = z.strictObject({
+  id: nonemptyStringSchema,
+  multiplier: z.nullable(z.number()),
 });
 
 export const providerUsageSchema = z.discriminatedUnion("status", [
@@ -18,6 +34,7 @@ export const providerUsageSchema = z.discriminatedUnion("status", [
     status: z.literal("ok"),
     accountEmail: z.nullable(nonemptyStringSchema),
     planLabel: z.nullable(nonemptyStringSchema),
+    plan: z.optional(z.nullable(usagePlanSchema)),
     windows: z.array(usageWindowSchema),
   }),
   z.strictObject({ status: z.literal("not_installed") }),
@@ -45,6 +62,14 @@ export const usageProviderSchema = z.strictObject({
   signInHint: nonemptyStringSchema,
   expiredHint: nonemptyStringSchema,
   usage: z.nullable(providerUsageSchema),
+  /** Where the account lives: a shared source (pool) or one machine. */
+  scope: z.optional(z.enum(["shared", "host"])),
+  /** Provider-issued account identity; null when unknown (never merged). */
+  accountKey: z.optional(z.nullable(nonemptyStringSchema)),
+  /** Last successful measurement, epoch ms; null when never observed. */
+  observedAt: z.optional(z.nullable(z.number())),
+  /** Why the latest refresh failed; usage keeps the last good measurement. */
+  failure: z.optional(z.nullable(nonemptyStringSchema)),
 });
 
 export const usageMachineSchema = z.strictObject({
@@ -66,6 +91,7 @@ export const usageRpcSuccessSchema = z.strictObject({
 
 export type ProviderUsage = z.infer<typeof providerUsageSchema>;
 export type UsageWindow = z.infer<typeof usageWindowSchema>;
+export type UsageWindowKind = z.infer<typeof usageWindowKindSchema>;
 export type UsageProvider = z.infer<typeof usageProviderSchema>;
 export type UsageMachine = z.infer<typeof usageMachineSchema>;
 export type UsageSnapshot = z.infer<typeof usageSnapshotSchema>;

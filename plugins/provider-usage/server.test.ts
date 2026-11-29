@@ -173,9 +173,13 @@ it("lists cheaply, fetches only the selected source/provider, preserves failed m
           id: "source:pool",
           error: "Some usage could not be refreshed.",
           providers: [
-            { usage: { status: "ok" } },
-            { usage: { status: "ok" } },
-            { usage: null },
+            {
+              usage: { status: "ok" },
+              observedAt: 123,
+              failure: "Usage could not be refreshed.",
+            },
+            { usage: { status: "ok" }, scope: "shared" },
+            { usage: null, failure: null },
           ],
         },
       ],
@@ -339,9 +343,21 @@ it("collapses known account observations per machine, preserves unknown identiti
           providers: [
             {
               id: "adapter:account",
+              scope: "host",
+              accountKey: "issuer:account:1",
+              observedAt: 123,
+              failure: null,
               usage: {
                 planLabel: "Max (20x)",
-                windows: [{ label: "Weekly limit", usedPercent: 42 }],
+                plan: { id: "max", multiplier: 20 },
+                windows: [
+                  {
+                    label: "Weekly limit",
+                    usedPercent: 42,
+                    kind: "weekly",
+                    model: null,
+                  },
+                ],
               },
             },
             { id: "adapter:unknown", usage: null },
@@ -351,6 +367,95 @@ it("collapses known account observations per machine, preserves unknown identiti
       ],
     });
     expect(JSON.stringify(snapshot)).not.toContain("81");
+  } finally {
+    await harness.lifecycle.dispose();
+  }
+});
+
+it("keeps a source-reported error message next to the last good measurement", async () => {
+  let failing = false;
+  const { bb, harness } = createFakePluginHost({
+    sdk: {
+      system: { config: async () => ({ primaryHostId: null }) },
+      hosts: { list: async () => [] },
+      providers: { list: async () => [] },
+      plugins: {
+        experimental_discoverRpc: async () => [
+          { pluginId: "keys", displayName: "Keys" },
+        ],
+        callRpc: async ({ method }) =>
+          method === usageListMethod
+            ? {
+                label: "Keys",
+                resources: [
+                  {
+                    id: "key",
+                    providerId: "acp-keys",
+                    label: "Key",
+                    scope: { kind: "shared" },
+                  },
+                ],
+              }
+            : failing
+              ? {
+                  accountKey: null,
+                  observedAt: 100,
+                  usage: {
+                    status: "error",
+                    plan: null,
+                    accountEmail: null,
+                    planLabel: null,
+                    message: "key command failed",
+                  },
+                }
+              : {
+                  accountKey: null,
+                  observedAt: 100,
+                  usage: {
+                    status: "ok",
+                    plan: null,
+                    accountEmail: null,
+                    planLabel: null,
+                    windows: [
+                      {
+                        id: "total",
+                        kind: "custom",
+                        label: "Total",
+                        usedPercent: 36,
+                        resetsAt: null,
+                        model: null,
+                        cost: { usedUsdCents: 1800, limitUsdCents: 5000 },
+                      },
+                    ],
+                  },
+                },
+      },
+    },
+  });
+  try {
+    plugin(bb);
+    const request = {
+      force: true,
+      machineIds: null,
+      providerIds: ["acp-keys"],
+      maxAgeMs: 0,
+    };
+    await harness.behavior.callRpc("getUsage", request);
+    failing = true;
+    expect(await harness.behavior.callRpc("getUsage", request)).toMatchObject({
+      machines: [
+        {
+          id: "source:keys",
+          providers: [
+            {
+              failure: "key command failed",
+              observedAt: 100,
+              usage: { status: "ok", windows: [{ usedPercent: 36 }] },
+            },
+          ],
+        },
+      ],
+    });
   } finally {
     await harness.lifecycle.dispose();
   }
