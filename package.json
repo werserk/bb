@@ -19,6 +19,7 @@
   },
   "scripts": {
     "typecheck": "tsrs --noEmit",
+    "build": "bb plugin build .",
     "lint": "oxlint --ignore-pattern node_modules --ignore-pattern dist .",
     "test": "vitest run --config vitest.config.ts"
   },
@@ -50,6 +51,7 @@
     "cron-parser": "^5.5.0",
     "hono": "4.11.9",
     "jsdom": "^29.0.1",
+    "oxlint": "1.95.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "tsrs": "0.18.0-ts7.1.0-dev.20260929",
