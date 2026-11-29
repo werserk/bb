@@ -9,17 +9,43 @@ import {
   type ThreadEventTurnStatus,
   type ThreadEventType,
 } from "@bb/domain";
-import { and, asc, eq, gte, inArray, isNull, lt, lte, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gte,
+  inArray,
+  isNull,
+  lt,
+  lte,
+  sql,
+} from "drizzle-orm";
 import type { DbQueryConnection, DbTransaction } from "../connection.js";
 import { events, threads } from "../schema.js";
-import {
-  listStoredTurnRequestEventsForTurn,
-  type AppendDaemonEventInput,
-  type AppendDaemonEventsResult,
+import type {
+  AppendDaemonEventInput,
+  AppendDaemonEventsResult,
 } from "./events.js";
 
 /** Every per-turn read seeks (thread, turn, type), never a thread-wide range. */
 const eventsByTurn = sql`${events} INDEXED BY events_thread_turn_type_item_sequence_idx`;
+
+/** Request reads walk the thread's requests by sequence. */
+const eventsByType = sql`${events} INDEXED BY events_thread_type_sequence_idx`;
+
+type RequestServiceTurn = ServiceFinalReplyTurnRequest["serviceTurn"];
+
+/**
+ * The service descriptors of a turn's accepted requests, keyed by request id.
+ * A request missing from the map counts as an ordinary request. `acceptedAt`
+ * is the sequence of the turn's first `turn/input/accepted`; every accepted
+ * request is stored before it.
+ */
+export type ServiceFinalReplyRequestLookup = (
+  requestIds: readonly string[],
+  acceptedAt: number,
+) => ReadonlyMap<string, RequestServiceTurn>;
 
 const TURN_ITEM_EVENT_TYPES = [
   "item/started",
@@ -51,6 +77,80 @@ function parseRequestServiceTurn(
   } catch {
     return null;
   }
+}
+
+/**
+ * Reads the requests of `requestIds` backwards from `acceptedAt` and stops at
+ * the last one found. A turn's requests sit just before its acceptance, behind
+ * at most the requests queued after them, so this reads a few rows rather
+ * than the thread's whole request history.
+ */
+export function readServiceFinalReplyRequests(
+  db: DbQueryConnection,
+  threadId: string,
+  requestIds: readonly string[],
+  acceptedAt: number,
+): ReadonlyMap<string, RequestServiceTurn> {
+  const found = new Map<string, RequestServiceTurn>();
+  if (requestIds.length === 0) return found;
+  const rows = db
+    .select({
+      requestId: sql<
+        string | null
+      >`json_extract(${events.data}, '$.requestId')`,
+      data: sql<string>`${events.data}`,
+    })
+    .from(eventsByType)
+    .where(
+      and(
+        eq(events.threadId, threadId),
+        eq(events.type, "client/turn/requested"),
+        lt(events.sequence, acceptedAt),
+        inArray(sql`json_extract(${events.data}, '$.requestId')`, [
+          ...requestIds,
+        ]),
+      ),
+    )
+    .orderBy(desc(events.sequence))
+    .limit(requestIds.length)
+    .all();
+  for (const row of rows) {
+    if (row.requestId !== null && !found.has(row.requestId))
+      found.set(row.requestId, parseRequestServiceTurn(row.data));
+  }
+  return found;
+}
+
+/**
+ * The turn's accepted request ids in acceptance order, by one indexed seek.
+ * An id that is not a string becomes null and disqualifies the turn.
+ */
+function listAcceptedRequestIds(
+  db: DbQueryConnection,
+  threadId: string,
+  turnId: string,
+): { requestIds: (string | null)[]; acceptedAt: number | null } {
+  const rows = db
+    .select({
+      sequence: sql<number>`${events.sequence}`,
+      clientRequestId: sql<unknown>`json_extract(${events.data}, '$.clientRequestId')`,
+    })
+    .from(eventsByTurn)
+    .where(
+      and(
+        eq(events.threadId, threadId),
+        eq(events.turnId, turnId),
+        eq(events.type, "turn/input/accepted"),
+      ),
+    )
+    .orderBy(asc(events.sequence))
+    .all();
+  const requestIds = new Set<string | null>();
+  for (const row of rows)
+    requestIds.add(
+      typeof row.clientRequestId === "string" ? row.clientRequestId : null,
+    );
+  return { requestIds: [...requestIds], acceptedAt: rows[0]?.sequence ?? null };
 }
 
 function getFirstTurnCompletion(
@@ -133,18 +233,27 @@ function toItemEvent(row: ItemEventRow): ServiceFinalReplyTurnItemEvent | null {
 /**
  * The final-reply rule's input for one turn, read from the whole stored turn:
  * its accepted requests, its first `turn/completed`, and the lifecycle events
- * of its top-level items up to that completion. A turn that cannot qualify is
- * returned without items, so only qualifying turns read their items.
+ * of its top-level items up to that completion. Every read is a per-turn seek
+ * except the request lookup, which a caller holding the thread's hidden
+ * requests supplies from memory. A turn that cannot qualify is returned
+ * without items, so only qualifying turns read their items.
  */
 export function loadServiceFinalReplyTurnInput(
   db: DbQueryConnection,
   threadId: string,
   turnId: string,
+  lookupRequests: ServiceFinalReplyRequestLookup = (requestIds, acceptedAt) =>
+    readServiceFinalReplyRequests(db, threadId, requestIds, acceptedAt),
 ): ServiceFinalReplyTurnInput {
-  const requests = listStoredTurnRequestEventsForTurn(db, {
-    threadId,
-    turnId,
-  }).map((row) => ({ serviceTurn: parseRequestServiceTurn(row.data) }));
+  const accepted = listAcceptedRequestIds(db, threadId, turnId);
+  const known = accepted.requestIds.flatMap((id) => (id === null ? [] : [id]));
+  const serviceTurns =
+    accepted.acceptedAt === null || known.length < accepted.requestIds.length
+      ? new Map<string, RequestServiceTurn>()
+      : lookupRequests(known, accepted.acceptedAt);
+  const requests = accepted.requestIds.map((id) => ({
+    serviceTurn: id === null ? null : (serviceTurns.get(id) ?? null),
+  }));
   const completion = getFirstTurnCompletion(db, threadId, turnId);
   if (completion === null || !serviceFinalReplyTurnQualifies({ completion, requests }))
     return { requests, completion, items: [] };
@@ -165,7 +274,8 @@ export function loadServiceFinalReplyTurnInput(
   const started = new Set(
     items.flatMap((item) => (item.phase === "started" ? [item.itemId] : [])),
   );
-  const firstSeq = Math.min(...items.map((item) => item.seq));
+  let firstSeq = completion.seq;
+  for (const item of items) if (item.seq < firstSeq) firstSeq = item.seq;
   if (started.size > 0) {
     const threadRows = db
       .select(itemEventFields)

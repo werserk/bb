@@ -11,7 +11,12 @@ const ALL_GROUPS: readonly RegisteredCostGroup[] = [
   registerCostGroup({
     name: "events",
     seed: () => undefined,
-    cases: [...EVENTS_COST_CASES, ...SERVICE_FINAL_REPLY_COST_CASES],
+    cases: EVENTS_COST_CASES,
+  }),
+  registerCostGroup({
+    name: "service-final-reply",
+    seed: () => undefined,
+    cases: SERVICE_FINAL_REPLY_COST_CASES,
   }),
   registerCostGroup({
     name: "queued-thread-messages",

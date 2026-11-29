@@ -901,11 +901,25 @@ export function registerInternalEventRoutes(app: Hono, deps: AppDeps): void {
         appendResult = deps.db.transaction(
           (tx) => {
             const appended = appendDaemonEventsInTransaction(tx, eventInputs);
-            raisedFinalReplies = applyServiceFinalReplyAttentionInTransaction(
-              tx,
-              eventInputs,
-              appended,
-            );
+            // A failing final-reply step must not reject the batch: its
+            // savepoint rolls back, and the reply stays without attention.
+            try {
+              raisedFinalReplies = tx.transaction((savepoint) =>
+                applyServiceFinalReplyAttentionInTransaction(
+                  savepoint,
+                  eventInputs,
+                  appended,
+                ),
+              );
+            } catch (error) {
+              deps.logger.warn(
+                {
+                  sessionId: session.id,
+                  ...runtimeErrorLogFields(deps.config, error),
+                },
+                "Failed to raise attention for service final replies",
+              );
+            }
             return appended;
           },
           { behavior: "immediate" },

@@ -2,11 +2,14 @@ import { turnScope } from "@bb/domain";
 import type { DbConnection } from "../../src/connection.js";
 import {
   appendDaemonEventsInTransaction,
+  listStoredServiceTurnContextRows,
   type AppendDaemonEventInput,
 } from "../../src/data/events.js";
 import {
   applyServiceFinalReplyAttentionInTransaction,
   loadServiceFinalReplyTurnInput,
+  readServiceFinalReplyRequests,
+  type ServiceFinalReplyRequestLookup,
 } from "../../src/data/service-final-reply.js";
 import type { HistoryFixture } from "../../src/history-fixture.js";
 import type { QueryCostCase } from "./case.js";
@@ -36,6 +39,39 @@ function markDirectionResult(
       }),
       threadId,
       requestSequence,
+    );
+}
+
+/** One turn in this many is a direction result, so their count grows with history. */
+const DIRECTION_RESULT_EVERY = 50;
+
+function directionResultTurns(fixture: HistoryFixture) {
+  return fixture.turns.filter(
+    (_turn, index) => index % DIRECTION_RESULT_EVERY === 0,
+  );
+}
+
+/** The hidden requests of the context rows, as the server's timeline reads them. */
+function contextRequestLookup(
+  db: DbConnection,
+  threadId: string,
+): ServiceFinalReplyRequestLookup {
+  const hidden = new Map<string, { reason: string; visibility: string }>();
+  for (const row of listStoredServiceTurnContextRows(db, threadId)) {
+    if (row.type !== "client/turn/requested") continue;
+    const data = JSON.parse(row.data) as {
+      requestId: string;
+      serviceTurn?: { reason: string; visibility: string };
+    };
+    if (data.serviceTurn?.visibility === "hidden")
+      hidden.set(data.requestId, data.serviceTurn);
+  }
+  return (requestIds) =>
+    new Map(
+      requestIds.flatMap((id) => {
+        const serviceTurn = hidden.get(id);
+        return serviceTurn === undefined ? [] : [[id, serviceTurn] as const];
+      }),
     );
 }
 
@@ -79,6 +115,51 @@ export const SERVICE_FINAL_REPLY_COST_CASES: readonly QueryCostCase[] = [
         fixture.threadId,
         lastTurn(fixture).turnId,
       ),
+  },
+  {
+    name: `${FILE}#loadServiceFinalReplyTurnInput`,
+    variant: "every qualifying turn of a thread",
+    prepare: (db, fixture) => {
+      for (const turn of directionResultTurns(fixture))
+        markDirectionResult(db, fixture.threadId, turn.requestSequence);
+    },
+    run: (db, fixture) =>
+      directionResultTurns(fixture).map((turn) =>
+        loadServiceFinalReplyTurnInput(db, fixture.threadId, turn.turnId),
+      ),
+  },
+  {
+    name: `${FILE}#loadServiceFinalReplyTurnInput`,
+    variant:
+      "every qualifying turn of a thread, requests from the context rows",
+    prepare: (db, fixture) => {
+      for (const turn of directionResultTurns(fixture))
+        markDirectionResult(db, fixture.threadId, turn.requestSequence);
+    },
+    run: (db, fixture) => {
+      const lookup = contextRequestLookup(db, fixture.threadId);
+      return directionResultTurns(fixture).map((turn) =>
+        loadServiceFinalReplyTurnInput(
+          db,
+          fixture.threadId,
+          turn.turnId,
+          lookup,
+        ),
+      );
+    },
+  },
+  {
+    name: `${FILE}#readServiceFinalReplyRequests`,
+    variant: "the requests of the last turn",
+    run: (db, fixture) => {
+      const turn = lastTurn(fixture);
+      return readServiceFinalReplyRequests(
+        db,
+        fixture.threadId,
+        [turn.requestId],
+        turn.requestSequence + 1,
+      );
+    },
   },
   {
     name: `${FILE}#applyServiceFinalReplyAttentionInTransaction`,

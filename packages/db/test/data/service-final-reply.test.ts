@@ -340,6 +340,68 @@ describe("loadServiceFinalReplyTurnInput", () => {
     db.$client.close();
   });
 
+  it("does not qualify a turn that also accepted an ordinary request, with either request lookup", () => {
+    const { db, thread } = setup();
+    const e2 = events(thread.id);
+    const ordinaryId = encodeClientTurnRequestIdNumber({ value: 2 });
+    const { serviceTurn: _hidden, ...ordinary } = e2.request(
+      "direction-result",
+      ordinaryId,
+    ) as ThreadEvent & { serviceTurn?: unknown };
+    store(thread, db, [
+      e2.request("direction-result"),
+      ordinary as ThreadEvent,
+      e2.started(),
+      e2.accepted(),
+      e2.accepted(ordinaryId),
+      e2.text("a1", "Reply"),
+      e2.completed(),
+    ]);
+    const hiddenOnly = (requestIds: readonly string[]) =>
+      new Map(
+        requestIds
+          .filter((id) => id === REQUEST_ID)
+          .map((id) => [
+            id,
+            { reason: "direction-result", visibility: "hidden" },
+          ]),
+      );
+    for (const input of [
+      loadServiceFinalReplyTurnInput(db, thread.id, TURN),
+      loadServiceFinalReplyTurnInput(db, thread.id, TURN, hiddenOnly),
+    ]) {
+      expect(input.requests).toEqual([
+        { serviceTurn: { reason: "direction-result", visibility: "hidden" } },
+        { serviceTurn: null },
+      ]);
+      expect(resolveServiceFinalReply(input)).toEqual({ qualifies: false });
+    }
+    db.$client.close();
+  });
+
+  it("finds a turn's request behind a request queued after it", () => {
+    const { db, thread } = setup();
+    const e2 = events(thread.id);
+    const queuedId = encodeClientTurnRequestIdNumber({ value: 3 });
+    store(thread, db, [
+      e2.request("direction-result"),
+      e2.request("helper-result", queuedId),
+      e2.started(),
+      e2.accepted(),
+      e2.text("a1", "Reply"),
+      e2.completed(),
+    ]);
+    expect(
+      resolveServiceFinalReply(
+        loadServiceFinalReplyTurnInput(db, thread.id, TURN),
+      ),
+    ).toEqual({
+      qualifies: true,
+      reply: expect.objectContaining({ text: "Reply" }),
+    });
+    db.$client.close();
+  });
+
   it("uses the first stored completion and ignores items after it", () => {
     const result = resolveStored([
       e.text("a1", "Done"),
