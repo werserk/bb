@@ -1,6 +1,7 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import {
   getThread,
+  isThreadQueueAutoSendPaused,
   markThreadDeleted,
   readThreadRunState,
   type DbConnection,
@@ -349,6 +350,70 @@ describe("thread stop dispatch", () => {
       ).toHaveLength(1);
     });
   });
+
+  it.each([
+    { first: "bb", second: undefined, owner: true },
+    { first: undefined, second: "bb", owner: true },
+    { first: "bb", second: "bb", owner: false },
+  ] as const)(
+    "records who stopped the thread when a stop from $second joins one from $first (owner: $owner)",
+    async ({ first, second, owner }) => {
+      await withTestHarness(async (harness) => {
+        const { environment, thread } = seedActiveThreadStopFixture({
+          harness,
+          value: 11,
+        });
+        seedTurnStarted(harness.deps, {
+          environmentId: environment.id,
+          threadId: thread.id,
+          turnId: "turn-joined-stop",
+        });
+        let release = () => {};
+        const rpc = vi
+          .spyOn(harness.hub, "requestHostOnlineRpc")
+          .mockImplementation(
+            () =>
+              new Promise((_, reject) => {
+                release = () => reject(new HostOnlineRpcTimeoutError());
+              }),
+          );
+        const target = { id: environment.id, hostId: environment.hostId };
+        const options = (initiator: "bb" | undefined) =>
+          initiator === undefined ? undefined : { initiator };
+
+        const firstStop = stopThreadForCurrentState(
+          harness.deps,
+          thread,
+          target,
+          options(first),
+        );
+        await vi.waitFor(() =>
+          expect(getThread(harness.db, thread.id)?.status).toBe("stopping"),
+        );
+        const secondStop = stopThreadForCurrentState(
+          harness.deps,
+          thread,
+          target,
+          options(second),
+        );
+        await sleep(20);
+        release();
+        await Promise.all([firstStop, secondStop]);
+
+        expect(rpc).toHaveBeenCalledOnce();
+        expect(getThread(harness.db, thread.id)?.status).toBe("idle");
+        const stops = listEvents(harness.db, { threadId: thread.id })
+          .filter((event) => event.type === "system/thread/interrupted")
+          .map((event) => JSON.parse(event.data));
+        expect(stops.at(-1)).toEqual(
+          owner
+            ? { reason: "manual-stop" }
+            : { reason: "manual-stop", initiator: "bb" },
+        );
+        expect(isThreadQueueAutoSendPaused(harness.db, thread.id)).toBe(owner);
+      });
+    },
+  );
 
   it("treats a second stop completion as a no-op after the stop already settled", async () => {
     await withTestHarness(async (harness) => {
