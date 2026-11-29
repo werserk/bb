@@ -42,6 +42,8 @@ A bb server started inside another bb server's thread detects the parent's poole
 
 Proxied traffic authenticates as the parent machine's token, so the parent attributes it to itself.
 
+In proxy mode the plugin runs without local accounts. Without a parent, or in isolate mode, it reports needs-configuration at load when no local account is enabled; bb clears that status on the next plugin load, not when an account is added.
+
 ## Requirements
 
 Accounts you own and are permitted to use this way.

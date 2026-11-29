@@ -1551,6 +1551,44 @@ describe("Account Pool plugin", () => {
     }
   });
 
+  it.each([
+    { parentMode: "proxy", expected: [] },
+    {
+      parentMode: "isolate",
+      expected: [
+        "Add and enable a Claude or Codex account with `bb pool account add`.",
+      ],
+    },
+  ])(
+    "asks for an account at start only when no parent serves ($parentMode)",
+    async ({ parentMode, expected }) => {
+      const dataDir = await mkdtemp(path.join(tmpdir(), "bb-pool-status-"));
+      const host = createFakePluginHost({
+        pluginId: "account-pool",
+        dataDir,
+        sdk: sdkStubs(),
+      });
+      cleanups.push(async () => {
+        await host.harness.lifecycle.dispose();
+        await fs.rm(dataDir, { recursive: true, force: true });
+      });
+      await host.bb.storage.kv.set("config", { parentMode });
+      await testPlugin({
+        env: {
+          [PARENT_URL_ENV]: "https://parent.invalid",
+          [PARENT_TOKEN_ENV]: "p".repeat(43),
+        },
+        fetch: async () => Response.json({ claude: true, codex: true }),
+      })(host.bb);
+      expect(await host.harness.behavior.callRpc("account.list", null)).toEqual(
+        [],
+      );
+      expect(host.harness.inspection.needsConfigurationMessages).toEqual(
+        expected,
+      );
+    },
+  );
+
   it("forwards the next request after adding the first account through the CLI", async () => {
     let forwarded = 0;
     const upstream = await startUpstream(async (request, response) => {
