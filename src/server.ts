@@ -46,6 +46,7 @@ import {
   accountPoolConfigSchema,
   accountPoolConfigSetInputSchema,
   poolAvailabilitySchema,
+  parentAccountsSnapshotSchema,
   type AccountPoolConfigController,
   type PoolProvider,
   type PoolStatus,
@@ -55,6 +56,7 @@ import {
   PARENT_TOKEN_ENV,
   PARENT_URL_ENV,
   ParentAvailability,
+  ParentAccounts,
   readParentPool,
   type ParentPool,
 } from "./parent-pool.js";
@@ -150,7 +152,9 @@ export function createAccountPoolPlugin(
     const storedConfig = z
       .record(z.string(), z.unknown())
       .parse((await bb.storage.kv.get("config")) ?? {});
-    const removedKeys = REMOVED_CONFIG_KEYS.filter((key) => key in storedConfig);
+    const removedKeys = REMOVED_CONFIG_KEYS.filter(
+      (key) => key in storedConfig,
+    );
     // A stored upstream other than the old default is the one trace that the
     // removed setting was used; name the key, never the value.
     const nonDefaultUpstreams = Object.entries(FORMER_UPSTREAM_DEFAULTS)
@@ -162,7 +166,9 @@ export function createAccountPoolPlugin(
     let currentSettings = accountPoolConfigSchema.parse(storedConfig);
     if (removedKeys.length > 0) {
       await bb.storage.kv.set("config", currentSettings);
-      const upstreamKeys = removedKeys.some((key) => key in FORMER_UPSTREAM_DEFAULTS);
+      const upstreamKeys = removedKeys.some(
+        (key) => key in FORMER_UPSTREAM_DEFAULTS,
+      );
       bb.log.warn(
         [
           `Ignored removed config keys: ${removedKeys.join(", ")}.`,
@@ -264,7 +270,9 @@ export function createAccountPoolPlugin(
       status: z.string(),
       createdAt: z.number(),
     });
-    const getPassThread = async (threadId: string): Promise<PassThread | null> => {
+    const getPassThread = async (
+      threadId: string,
+    ): Promise<PassThread | null> => {
       const raw = await fetchThread(threadId);
       if (raw === null) return null;
       const thread = passThreadSchema.parse(raw);
@@ -330,7 +338,9 @@ export function createAccountPoolPlugin(
     // token on server and trusted machines (byte-identical env, no session
     // rebuild) until a policy row gives them their own pass.
     const createdAt = new Map<string, number>();
-    const threadCreatedAt = async (threadId: string): Promise<number | null> => {
+    const threadCreatedAt = async (
+      threadId: string,
+    ): Promise<number | null> => {
       const cached = createdAt.get(threadId);
       if (cached !== undefined) return cached;
       let created: number;
@@ -472,6 +482,15 @@ export function createAccountPoolPlugin(
                 `Account Pooler could not read parent availability: ${error instanceof Error ? error.message : String(error)}.`,
               ),
           });
+    const parentAccounts =
+      parentPool === null
+        ? null
+        : new ParentAccounts({ parent: parentPool, fetch: upstreamFetch, now });
+    const readParentAccounts = async () => {
+      if (proxyingParent() === null || parentAccounts === null) return null;
+      const value = await parentAccounts.get();
+      return proxyingParent() === null ? null : value;
+    };
     const parentStatus = async (): Promise<PoolStatus["parent"]> =>
       parentPool === null || availability === null
         ? null
@@ -502,6 +521,7 @@ export function createAccountPoolPlugin(
         isWorker(hostId)
           ? "This machine is a worker: its threads hold per-thread passes, not a machine token. Revoke one thread's pass with `bb pool pass revoke <thread-id>`."
           : null,
+      readParentAccounts,
     );
     const login = new ClaudeOAuthLogin({
       egress: loginEgress,
@@ -664,7 +684,7 @@ export function createAccountPoolPlugin(
         set: (input, caller) => threadAccounts.set(input, caller),
       }),
     );
-    registerUsageSource(bb, hub);
+    registerUsageSource(bb, hub, readParentAccounts);
     bb.rpc.register(
       accountPoolRpcContract,
       createRpcHandlers(
@@ -1019,6 +1039,31 @@ export function createAccountPoolPlugin(
           poolAvailabilitySchema.parse({
             claude: await canServe("claude"),
             codex: await canServe("codex"),
+          }),
+        );
+      },
+      { auth: "none" },
+    );
+    bb.http.route(
+      "GET",
+      "/accounts",
+      async (context) => {
+        const principal = await hub.authenticate(context.req.raw);
+        if (principal === null) return new Response(null, { status: 401 });
+        if (principal.kind !== "host")
+          return new Response(null, { status: 403 });
+        const { accounts } = await hub.status();
+        return Response.json(
+          parentAccountsSnapshotSchema.parse({
+            version: 1,
+            accounts: accounts.map((account) => ({
+              ...account,
+              error: account.error !== null,
+              accessBlocked:
+                account.accessBlocked === null
+                  ? null
+                  : { status: account.accessBlocked.status },
+            })),
           }),
         );
       },

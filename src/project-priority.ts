@@ -7,6 +7,7 @@ import {
   type PluginRpcHandlers,
 } from "@get-bb/plugin-sdk";
 import { z } from "zod";
+import { localAccountIdSchema } from "./local-account-id.js";
 import type { Account } from "./contracts.js";
 
 export const PROJECT_HEADER = "x-bb-project";
@@ -17,7 +18,7 @@ const KEY_PREFIX = "project-priority:";
 export const projectIdSchema = z.string().regex(/^proj_[a-z0-9]+$/u);
 
 const orderedAccountIdsSchema = z
-  .array(z.string().uuid())
+  .array(localAccountIdSchema)
   .min(1)
   .refine((ids) => new Set(ids).size === ids.length, {
     message: "Account ids must be unique.",

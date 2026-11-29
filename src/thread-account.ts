@@ -389,6 +389,8 @@ export class ThreadAccounts {
     let next: PolicyContent = { mode: "auto" };
     const accounts = await this.deps.listAccounts();
     const wanted = request.policy;
+    if (wanted.mode === "named" && wanted.accountId.startsWith("parent:"))
+      return refusal("unknown-account", "This account is managed on the parent pool; change it there.");
     if (wanted.mode === "named") {
       if (provider === null)
         return refusal(

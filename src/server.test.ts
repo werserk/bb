@@ -8873,6 +8873,55 @@ describe("Account Pool nested proxy", () => {
     ).toHaveLength(0);
   });
 
+  it.each([false, true])("exposes the parent allowlist through child Usage and CLI (error: %s)", async (hasError) => {
+    const fixture = await createFixture({ upstreamUrl: strayUpstream.url });
+    const quota = new QuotaStore(fixture.host.bb.storage.database());
+    quota.put({ ...quota.get(fixture.account.id), observedAt: 1000,
+      fiveHourUtilization: 0.25, fiveHourResetAt: 9000000,
+      error: hasError ? "private error detail" : null, representativeClaim: "private claim",
+    });
+    const denied = await fixture.host.harness.behavior.fetchHttp("GET", "/accounts");
+    expect(denied.status).toBe(401);
+    const response = await fixture.host.harness.behavior.fetchHttp("GET", "/accounts", { headers: authHeaders(fixture.key) });
+    const snapshot = await response.json() as { version: number; accounts: Record<string, unknown>[] };
+    expect(response.status).toBe(200);
+    expect(snapshot.version).toBe(1);
+    expect(Object.keys(snapshot.accounts[0]!).sort()).toEqual([
+      "id", "provider", "kind", "label", "email", "enabled", "status", "observedAt",
+      "limitWindows", "fiveHourUtilization", "fiveHourResetAt", "sevenDayUtilization", "sevenDayResetAt",
+      "familyWeekly", "subscriptionType", "rateLimitTier", "accessBlocked", "error", "heldUntil", "inFlight",
+    ].sort());
+    expect(snapshot.accounts[0]).toMatchObject({error: hasError});
+    expect(JSON.stringify(snapshot)).not.toContain("private");
+    snapshot.accounts.push({...snapshot.accounts[0]!, id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", enabled: false});
+    const parent = await startUpstream((request, response) => {
+      response.setHeader("content-type", "application/json");
+      response.end(JSON.stringify(request.url === "/accounts" ? snapshot : {claude: true, codex: false}));
+    });
+    cleanups.push(parent.close);
+    const child = await createChild({ parentUrl: parent.url });
+    const id = `parent:${fixture.account.id}`;
+    const inventory = usageResourceListSchema.parse(await child.harness.behavior.callRpc(usageListMethod, {}));
+    expect(inventory.resources.map(r => r.id)).toEqual([id]);
+    const result = usageMeasurementSchema.parse(await child.harness.behavior.callRpc(usageFetchMethod, {resourceId: id, refresh: true}));
+    expect(result).toMatchObject({observedAt: 1000, usage: {status: hasError ? "error" : "ok"}});
+    if (!hasError) expect(result.usage).toMatchObject({windows: [expect.objectContaining({usedPercent: 25})]});
+    for (const cmd of [["status"], ["account", "list"]]) {
+      const human = await child.harness.behavior.runCli(cmd);
+      expect(human.stdout).toContain("Parent pool (");
+      expect(human.stdout).toContain("read-only");
+      const json = await child.harness.behavior.runCli([...cmd, "--json"]);
+      expect(JSON.parse(json.stdout)).toMatchObject({accounts: [], parentAccounts: {readOnly: true, accounts: [{id}, {id: "parent:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", enabled: false}]}});
+    }
+    for (const cmd of [["remove", id], ["enable", id], ["disable", id], ["priority", id, "1"], ["reorder", "claude", id], ["egress", id, "none"], ["refresh", id]]) {
+      const result = await child.harness.behavior.runCli(["account", ...cmd]);
+      expect(result.exitCode).not.toBe(0);
+      expect(result.stderr).toContain("managed on the parent pool");
+    }
+    await child.harness.behavior.runCli(["parent", "isolate"]);
+    expect(usageResourceListSchema.parse(await child.harness.behavior.callRpc(usageListMethod, {})).resources).toEqual([]);
+  });
+
   it("serves availability only to hub token holders", async () => {
     const upstream = await startUpstream(async (request, response) => {
       await readRequestBody(request);
@@ -9851,6 +9900,13 @@ describe("worker passes", () => {
         .entries.reverse();
     return { fixture, clock, calls, threads, env, pass, send, audit, callRpc };
   }
+
+  it("refuses thread and catalog principals on the accounts route", async () => {
+    const {fixture, pass, send} = await workerFixture();
+    expect(await send(await pass("thread-two"), "/accounts", "GET")).toBe(403);
+    expect(await send(await pass(null), "/accounts", "GET")).toBe(403);
+    expect(await send(fixture.key, "/accounts", "GET")).toBe(200);
+  });
 
   it("gives a worker thread its own pass for both providers and no hub token", async () => {
     const { fixture, env, pass } = await workerFixture({ codex: true });

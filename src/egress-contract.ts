@@ -1,3 +1,4 @@
+import { localAccountIdSchema } from "./local-account-id.js";
 import { z } from "zod";
 
 export const EGRESS_MODES = ["optional", "required"] as const;
@@ -58,7 +59,7 @@ export const DEFAULT_EGRESS_STATUS: EgressStatus = {
 
 export const accountEgressInputSchema = z
   .object({
-    id: z.string().uuid(),
+    id: localAccountIdSchema,
     egressProxy: egressProxySchema.nullable(),
   })
   .strict();
