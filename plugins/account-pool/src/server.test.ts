@@ -7907,10 +7907,7 @@ it("publishes pooled subscription usage without a display plugin and does not in
   );
   expect(result).toMatchObject({
     observedAt: null,
-    usage: {
-      status: "error",
-      message: "Usage has not been observed for this account.",
-    },
+    usage: { status: "ok", windows: [] },
   });
   await expect(
     fixture.host.harness.behavior.callRpc(usageFetchMethod, {

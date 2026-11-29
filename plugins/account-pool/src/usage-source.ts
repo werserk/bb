@@ -46,6 +46,81 @@ function accountKey(account: AccountSummary): string | null {
       : null;
 }
 
+type UsageReadingAccount = Pick<
+  AccountSummary,
+  | "limitWindows"
+  | "familyWeekly"
+  | "subscriptionType"
+  | "rateLimitTier"
+  | "email"
+  | "error"
+>;
+
+export function usageReading(
+  account: UsageReadingAccount,
+): UsageResource["usage"] {
+  const windows: Extract<UsageResource["usage"], { status: "ok" }>["windows"] =
+    [];
+  const add = (
+    id: string,
+    label: string,
+    utilization: number | null,
+    reset: number | null,
+    model: string | null,
+  ) => {
+    if (utilization === null) return;
+    windows.push({
+      kind:
+        label === "Five-hour limit"
+          ? "five-hour"
+          : label === "Daily limit"
+            ? "daily"
+            : label.startsWith("Weekly")
+              ? "weekly"
+              : "custom",
+      id,
+      label,
+      usedPercent: Math.round(utilization * 100),
+      resetsAt: reset === null ? null : new Date(reset).toISOString(),
+      model,
+      cost: null,
+    });
+  };
+  for (const window of account.limitWindows) {
+    add(
+      window.slot,
+      usageWindowLabel(window.windowMinutes, window.slot),
+      window.utilization,
+      window.resetAt,
+      null,
+    );
+  }
+  for (const [family, window] of Object.entries(account.familyWeekly)) {
+    if (window !== null)
+      add(
+        `weekly:${family}`,
+        `Weekly · ${family}`,
+        window.utilization,
+        window.resetAt,
+        family,
+      );
+  }
+  const plan = usagePlan(account);
+  const accountFields = {
+    plan: plan ? { id: plan.id, multiplier: null } : null,
+    accountEmail: account.email,
+    planLabel: plan?.label ?? null,
+  };
+  return account.error === null
+    ? { status: "ok", ...accountFields, windows }
+    : {
+        status: "error",
+        ...accountFields,
+        message:
+          "Usage could not be collected for this account. Try refreshing usage.",
+      };
+}
+
 async function subscriptionAccounts(
   hub: AccountPoolHub,
 ): Promise<AccountSummary[]> {
@@ -85,81 +160,15 @@ export function registerUsageSource(bb: BbPluginApi, hub: AccountPoolHub) {
         );
         if (accounts.length === 0)
           throw new Error("Usage resource no longer exists.");
-        const resources: UsageResource[] = accounts.map((account) => {
-          const windows: Extract<
-            UsageResource["usage"],
-            { status: "ok" }
-          >["windows"] = [];
-          const add = (
-            id: string,
-            label: string,
-            utilization: number | null,
-            reset: number | null,
-            model: string | null,
-          ) => {
-            if (utilization === null) return;
-            windows.push({
-              kind:
-                label === "Five-hour limit"
-                  ? "five-hour"
-                  : label === "Daily limit"
-                    ? "daily"
-                    : label.startsWith("Weekly")
-                      ? "weekly"
-                      : "custom",
-              id,
-              label,
-              usedPercent: Math.round(utilization * 100),
-              resetsAt: reset === null ? null : new Date(reset).toISOString(),
-              model,
-              cost: null,
-            });
-          };
-          for (const window of account.limitWindows) {
-            add(
-              window.slot,
-              usageWindowLabel(window.windowMinutes, window.slot),
-              window.utilization,
-              window.resetAt,
-              null,
-            );
-          }
-          for (const [family, window] of Object.entries(account.familyWeekly)) {
-            if (window !== null)
-              add(
-                `weekly:${family}`,
-                `Weekly · ${family}`,
-                window.utilization,
-                window.resetAt,
-                family,
-              );
-          }
-          const plan = usagePlan(account);
-          const accountFields = {
-            plan: plan ? { id: plan.id, multiplier: null } : null,
-            accountEmail: account.email,
-            planLabel: plan?.label ?? null,
-          };
-          const error =
-            (account.error === null
-              ? null
-              : "Usage could not be collected for this account. Try refreshing usage.") ??
-            (account.observedAt === null
-              ? "Usage has not been observed for this account."
-              : null);
-          return {
-            id: account.id,
-            accountKey: accountKey(account),
-            providerId: account.provider === "claude" ? "claude-code" : "codex",
-            label: account.label,
-            scope: { kind: "shared" },
-            observedAt: account.observedAt,
-            usage:
-              error === null
-                ? { status: "ok", ...accountFields, windows }
-                : { status: "error", ...accountFields, message: error },
-          };
-        });
+        const resources: UsageResource[] = accounts.map((account) => ({
+          id: account.id,
+          accountKey: accountKey(account),
+          providerId: account.provider === "claude" ? "claude-code" : "codex",
+          label: account.label,
+          scope: { kind: "shared" },
+          observedAt: account.observedAt,
+          usage: usageReading(account),
+        }));
         const resource = resources[0]!;
         return {
           accountKey: resource.accountKey,
@@ -171,7 +180,7 @@ export function registerUsageSource(bb: BbPluginApi, hub: AccountPoolHub) {
     {
       experimental_discoverable: true,
       experimental_description:
-        "Usage windows for Account Pooler's signed-in subscription accounts, independent of routing settings and host-local credentials. API-key accounts have no usage windows and are not listed.",
+        "Usage windows for Account Pooler's signed-in subscription accounts, independent of routing settings and host-local credentials. API-key accounts have no usage windows and are not listed. An account without a first reading reports status ok with no windows and observedAt null; an error is reserved for a failed collection.",
     },
   );
 }
