@@ -42,6 +42,27 @@ A bb server started inside another bb server's thread detects the parent's poole
 
 Proxied traffic authenticates as the parent machine's token, so the parent attributes it to itself.
 
+A proxying child's Usage popover also lists the parent's enabled accounts.
+`bb pool status` and `bb pool account list` keep local accounts unchanged and
+add a separate “Parent pool (host) — read-only” section (JSON: `parentAccounts`).
+These rows use `parent:<id>`; mutation commands refuse them with “managed on the
+parent pool”. Disabled parent accounts remain visible in CLI status only.
+Parent reads share a 30-second cache and a two-second request timeout. An
+unreachable or incompatible parent preserves the last successful account snapshot,
+marked `stale: true` and `available: false` in CLI JSON. Human CLI shows “Parent
+unavailable, showing data from <time>”, using `fetchedAt` (the last successful
+snapshot fetch). Usage keeps each account's original `observedAt`. Before the
+first successful fetch there are no parent Usage rows. Isolate mode never reads the parent account inventory.
+
+The authenticated `GET /accounts` protocol returns a version-1 allowlisted
+snapshot: account identity and participation, operational status, quota windows,
+plan, observation time, hold and in-flight counts. Only host tokens are allowed;
+thread and catalog passes receive 403. Credentials, account identity keys, lane
+URLs, claims and free-text errors never cross this boundary. Access blocks carry
+only their HTTP status; account errors are boolean. Popover refresh reads the
+cached observation without invoking provider usage refresh on the parent; its
+original `observedAt` is preserved, so refresh does not prove a new measurement.
+
 In proxy mode the plugin runs without local accounts. Without a parent, or in isolate mode, it reports needs-configuration at load when no local account is enabled; bb clears that status on the next plugin load, not when an account is added.
 
 ## Requirements

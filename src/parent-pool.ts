@@ -1,6 +1,8 @@
 import { z } from "zod";
 import {
   poolAvailabilitySchema,
+  parentAccountsSnapshotSchema,
+  type ParentAccountsStatus,
   UNAVAILABLE_POOL,
   type PoolAvailability,
 } from "./contracts.js";
@@ -105,5 +107,70 @@ export class ParentAvailability {
       this.options.onError?.(error);
     }
     return UNAVAILABLE_POOL;
+  }
+}
+
+// Failure is cached too, to bound repeated popover calls during a hub outage.
+export class ParentAccounts {
+  private cached: { value: ParentAccountsStatus; expiresAt: number } | null =
+    null;
+  private loading: Promise<ParentAccountsStatus> | null = null;
+  constructor(private readonly options: ParentAvailabilityOptions) {}
+  async get(): Promise<ParentAccountsStatus> {
+    if (this.cached && this.cached.expiresAt > this.options.now())
+      return this.cached.value;
+    if (this.loading) return this.loading;
+    this.loading = this.load()
+      .then((value) => {
+        this.cached = {
+          value,
+          expiresAt: this.options.now() + (this.options.ttlMs ?? 30_000),
+        };
+        return value;
+      })
+      .finally(() => {
+        this.loading = null;
+      });
+    return this.loading;
+  }
+  private async load(): Promise<ParentAccountsStatus> {
+    const base = {
+      host: new URL(this.options.parent.baseUrl).host,
+      readOnly: true as const,
+    };
+    try {
+      const response = await this.options.fetch(
+        `${this.options.parent.baseUrl}/accounts`,
+        {
+          method: "GET",
+          headers: { [HUB_TOKEN_HEADER]: this.options.parent.token },
+          signal: AbortSignal.timeout(2_000),
+          redirect: "error",
+        },
+      );
+      if (!response.ok) throw new Error("Parent accounts unavailable");
+      const snapshot = parentAccountsSnapshotSchema.parse(
+        await response.json(),
+      );
+      return {
+        ...base,
+        available: true,
+        stale: false,
+        fetchedAt: this.options.now(),
+        accounts: snapshot.accounts.map((account) => ({
+          ...account,
+          id: `parent:${account.id}`,
+        })),
+      };
+    } catch {
+      const previous = this.cached?.value;
+      return {
+        ...base,
+        available: false,
+        stale: previous?.fetchedAt != null,
+        fetchedAt: previous?.fetchedAt ?? null,
+        accounts: previous?.accounts ?? [],
+      };
+    }
   }
 }

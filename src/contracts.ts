@@ -1,3 +1,4 @@
+import { localAccountIdSchema } from "./local-account-id.js";
 import { z } from "zod";
 import {
   DEFAULT_EGRESS_STATUS,
@@ -268,6 +269,57 @@ export const accountSummarySchema = accountSchema.extend({
 
 export type AccountSummary = z.infer<typeof accountSummarySchema>;
 
+// Explicit wire allowlist. Never serialize the local account summary directly.
+export const parentAccountSchema = accountSummarySchema
+  .pick({
+    id: true,
+    provider: true,
+    kind: true,
+    label: true,
+    email: true,
+    enabled: true,
+    status: true,
+    observedAt: true,
+    limitWindows: true,
+    fiveHourUtilization: true,
+    fiveHourResetAt: true,
+    sevenDayUtilization: true,
+    sevenDayResetAt: true,
+    familyWeekly: true,
+    subscriptionType: true,
+    rateLimitTier: true,
+    heldUntil: true,
+    inFlight: true,
+  })
+  .strip()
+  .extend({
+    accessBlocked: z
+      .object({ status: z.union([z.literal(400), z.literal(403)]) })
+      .strip()
+      .nullable(),
+    error: z.boolean(),
+  });
+export type ParentAccount = z.infer<typeof parentAccountSchema>;
+export const parentAccountsSnapshotSchema = z
+  .object({
+    version: z.literal(1),
+    accounts: z.array(parentAccountSchema),
+  })
+  .strip();
+export const parentAccountsStatusSchema = z
+  .object({
+    host: z.string(),
+    readOnly: z.literal(true),
+    available: z.boolean(),
+    stale: z.boolean(),
+    fetchedAt: z.number().int().nonnegative().nullable(),
+    accounts: z.array(
+      parentAccountSchema.extend({ id: z.string().startsWith("parent:") }),
+    ),
+  })
+  .strict();
+export type ParentAccountsStatus = z.infer<typeof parentAccountsStatusSchema>;
+
 export const hubTokenSummarySchema = z
   .object({
     hostId: z.string().min(1),
@@ -308,6 +360,7 @@ export const statusSchema = z
       })
       .strict()
       .nullable(),
+    parentAccounts: parentAccountsStatusSchema.nullable().optional(),
     egress: egressStatusSchema.default(DEFAULT_EGRESS_STATUS),
   })
   .strict();
@@ -399,7 +452,7 @@ export const codexLoginPollSchema = z.discriminatedUnion("status", [
 ]);
 
 export const accountIdInputSchema = z
-  .object({ id: z.string().uuid() })
+  .object({ id: localAccountIdSchema })
   .strict();
 
 export const accountPingInputSchema = accountIdInputSchema
@@ -421,13 +474,13 @@ export const accountPingResultSchema = z
 export type AccountPingResult = z.infer<typeof accountPingResultSchema>;
 
 export const accountPriorityInputSchema = z
-  .object({ accountId: z.string().uuid(), priority: z.number().int() })
+  .object({ accountId: localAccountIdSchema, priority: z.number().int() })
   .strict();
 
 export const accountReorderInputSchema = z
   .object({
     provider: providerSchema,
-    accountIds: z.array(z.string().uuid()).min(1),
+    accountIds: z.array(localAccountIdSchema).min(1),
   })
   .strict();
 

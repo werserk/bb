@@ -34,6 +34,33 @@ selects Codex. Parent forwarding retains the public alias; only the final adapte
 maps it. Queries and upstream errors are preserved. The adapter supplies the
 standard Anthropic API version when absent, preserving an explicit caller version.
 
+## Parent account observations
+
+`parent-pool.ts` owns the shared `ParentAccounts` cache (30 seconds, singleflight,
+including failures), with an abort signal covering fetch and body consumption
+(two seconds). It uses the machine transport, refuses redirects and validates
+version 1 against the explicit `parentAccountSchema` allowlist in `contracts.ts`.
+`server.ts` serves `GET /accounts` only to authenticated host principals, projects
+error text to boolean and access blocks to status only before parsing the snapshot.
+There is no provider refresh forwarding and no persistence or migration.
+
+The proxy-mode reader is shared by operations status and `usage-source.ts`;
+isolate/no-parent bypasses it, including a mode recheck after the awaited fetch.
+Child IDs are prefixed `parent:`. Usage combines the enabled inventories and
+applies one existing mapping to both. Parent account keys are null because the
+protocol deliberately excludes provider identity keys. CLI retains local fields
+and adds `parentAccounts` separately. An outage retains the last successful
+snapshot with `stale: true`, `available: false` and its original `fetchedAt`;
+Usage keeps the parent's own `observedAt`. Before any success the inventory is empty.
+Operations include the inventory only on explicit display reads (`status.get`,
+CLI status/account list); internal status reads and mutations never await it.
+A parent Usage measurement takes one combined snapshot; local measurements still
+refresh and read back the local hub without fetching parent accounts.
+Mutation input schemas share `local-account-id.ts` so read-only IDs
+cannot reach local account writes; thread-policy selection refuses them too.
+Rollback ignores this additive wire endpoint and optional status field; routing,
+egress and stored records are unchanged.
+
 ## Operations
 
 bb pool status --json inspects routing; bb plugin build builds the package;

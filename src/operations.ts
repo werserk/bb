@@ -1,6 +1,7 @@
 import type {
   Account,
   AccountSummary,
+  ParentAccountsStatus,
   HubTokenSummary,
   PoolProvider,
   PoolStatus,
@@ -59,7 +60,10 @@ export class PoolOperations {
       PoolStatus["parent"]
     > = async () => null,
     // Why a machine cannot hold a hub token at all (a worker), or null.
-    private readonly tokenDeniedReason: (hostId: string) => string | null = () =>
+    private readonly tokenDeniedReason: (
+      hostId: string,
+    ) => string | null = () => null,
+    private readonly readParentAccounts: () => Promise<ParentAccountsStatus | null> = async () =>
       null,
   ) {}
 
@@ -252,10 +256,15 @@ export class PoolOperations {
     return this.routing.isProviderEnabled(provider);
   }
 
-  async status(): Promise<PoolStatus> {
+  async status(
+    { includeParentAccounts = false }: { includeParentAccounts?: boolean } = {},
+  ): Promise<PoolStatus> {
     const hosts = await this.listHosts();
     await this.hubTokens.prune(hosts.map((host) => host.id));
-    const status = await this.hub.status();
+    const [status, parentAccounts] = await Promise.all([
+      this.hub.status(),
+      includeParentAccounts ? this.readParentAccounts() : null,
+    ]);
     const hostNames = new Map(hosts.map((host) => [host.id, host.name]));
     const [claude, codex] = await Promise.all([
       this.routing.isProviderEnabled("claude"),
@@ -276,6 +285,7 @@ export class PoolOperations {
       })),
       routing: { claude, codex },
       parent: await this.parentStatus(),
+      ...(parentAccounts === null ? {} : { parentAccounts }),
       egress: {
         mode: this.egress.mode(),
         sharedLanes: sharedLanes(status.accounts),

@@ -3,6 +3,7 @@ import {
   PARENT_TOKEN_ENV,
   PARENT_URL_ENV,
   ParentAvailability,
+  ParentAccounts,
   parentRequestHeaders,
   readParentPool,
 } from "./parent-pool.js";
@@ -152,5 +153,54 @@ describe("ParentAvailability", () => {
     clock = 1_001;
     await client.get();
     expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("ParentAccounts", () => {
+  it("caches concurrent success and sanitizes the versioned snapshot", async () => {
+    let now = 0;
+    const fetchImpl = vi.fn(async (_url: unknown) => Response.json({ version: 1, accounts: [], secret: "discard" }));
+    const client = new ParentAccounts({ parent: {baseUrl: BASE_URL, token: TOKEN}, fetch: fetchImpl, now: () => now });
+    const values = await Promise.all([client.get(), client.get()]);
+    expect(values[0]).toEqual({host: "127.0.0.1:38886", readOnly: true, available: true, stale: false, fetchedAt: 0, accounts: []});
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    await client.get();
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    now = 30001;
+    await client.get();
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(fetchImpl.mock.calls[0]?.[0]).toBe(`${BASE_URL}/accounts`);
+  });
+
+  it.each(["network", "http", "version", "invalid"])("returns an honest empty unavailable snapshot on %s failure", async (failure) => {
+    const fetchImpl = vi.fn(async () => {
+      if (failure === "network") throw new Error("private details");
+      if (failure === "http") return new Response(null, {status: 403});
+      return Response.json(failure === "version" ? {version: 2, accounts: []} : {version: 1, accounts: [{}]});
+    });
+    const client = new ParentAccounts({parent: {baseUrl: BASE_URL, token: TOKEN}, fetch: fetchImpl, now: () => 0});
+    expect(await client.get()).toMatchObject({available: false, accounts: []});
+    await client.get();
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it("aborts a stalled parent after two seconds", async () => {
+    vi.useFakeTimers();
+    // Native AbortSignal.timeout uses its own timer; inject a controllable signal timer.
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation(ms => {
+      const controller = new AbortController();
+      setTimeout(() => controller.abort(), ms);
+      return controller.signal;
+    });
+    try {
+      const fetchImpl: typeof fetch = async (_url, init) => new Promise((_resolve, reject) => {
+        init!.signal!.addEventListener("abort", () => reject(new Error("aborted")), {once: true});
+      });
+      const client = new ParentAccounts({parent: {baseUrl: BASE_URL, token: TOKEN}, fetch: fetchImpl, now: () => 0});
+      const pending = client.get();
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(await pending).toMatchObject({available: false, accounts: []});
+      expect(timeout).toHaveBeenCalledWith(2000);
+    } finally { timeout.mockRestore(); vi.useRealTimers(); }
   });
 });

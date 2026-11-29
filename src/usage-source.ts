@@ -1,5 +1,9 @@
 import { type BbPluginApi } from "@get-bb/plugin-sdk";
-import type { AccountSummary } from "./contracts.js";
+import type {
+  AccountSummary,
+  ParentAccount,
+  ParentAccountsStatus,
+} from "./contracts.js";
 import type { AccountPoolHub } from "./hub.js";
 import {
   usageSourceRpcContract,
@@ -32,26 +36,40 @@ export function usagePlanLabel(
     : null;
 }
 
-function accountKey(account: AccountSummary): string | null {
+type UsageAccount = AccountSummary | ParentAccount;
+
+function accountKey(account: UsageAccount): string | null {
   return account.provider === "codex"
-    ? account.codexAccountId
+    ? "codexAccountId" in account && account.codexAccountId
       ? `openai:chatgpt:${account.codexAccountId}`
       : null
-    : account.accountUuid
+    : "accountUuid" in account && account.accountUuid
       ? `anthropic:account:${account.accountUuid}`
       : null;
 }
 
-function visibleUsageAccount(account: AccountSummary): boolean {
+function visibleUsageAccount(account: UsageAccount): boolean {
   return account.enabled;
 }
 
-export function registerUsageSource(bb: BbPluginApi, hub: AccountPoolHub) {
+export function registerUsageSource(
+  bb: BbPluginApi,
+  hub: AccountPoolHub,
+  readParentAccounts: () => Promise<ParentAccountsStatus | null> = async () =>
+    null,
+) {
+  const allAccounts = async (): Promise<UsageAccount[]> => {
+    const [local, parent] = await Promise.all([
+      hub.status(),
+      readParentAccounts(),
+    ]);
+    return [...local.accounts, ...(parent?.accounts ?? [])];
+  };
   bb.rpc.register(
     usageSourceRpcContract,
     {
       async [usageListMethod]() {
-        const { accounts } = await hub.status();
+        const accounts = await allAccounts();
         return {
           label: "Account Pooler",
           resources: accounts.filter(visibleUsageAccount).map((account) => ({
@@ -64,18 +82,22 @@ export function registerUsageSource(bb: BbPluginApi, hub: AccountPoolHub) {
         };
       },
       async [usageFetchMethod]({ resourceId, refresh }) {
+        const parentResource = resourceId.startsWith("parent:");
+        const snapshot = parentResource
+          ? await allAccounts()
+          : (await hub.status()).accounts;
         if (
-          !(await hub.status()).accounts.some(
-            (account) =>
-              account.id === resourceId && visibleUsageAccount(account),
+          !snapshot.some(
+            account => account.id === resourceId && visibleUsageAccount(account),
           )
         )
           throw new Error("Usage resource no longer exists.");
-        await hub.refreshUsage(resourceId, refresh);
-        const { accounts: allAccounts } = await hub.status();
-        const accounts = allAccounts.filter(
-          (account) =>
-            account.id === resourceId && visibleUsageAccount(account),
+        // Parent observations use one snapshot, preserving the original observedAt.
+        // Local refresh still reads back updated usage and checks enablement again.
+        if (!parentResource) await hub.refreshUsage(resourceId, refresh);
+        const measured = parentResource ? snapshot : (await hub.status()).accounts;
+        const accounts = measured.filter(
+          account => account.id === resourceId && visibleUsageAccount(account),
         );
         if (accounts.length === 0)
           throw new Error("Usage resource no longer exists.");
@@ -163,7 +185,7 @@ export function registerUsageSource(bb: BbPluginApi, hub: AccountPoolHub) {
               : account.accessBlocked.status === 400
                 ? "Requires verification (400)"
                 : "Access blocked (403)") ??
-            (account.error === null
+            (account.error === null || account.error === false
               ? null
               : "Usage could not be collected for this account. Try refreshing usage.") ??
             // API keys have no subscription windows to observe; the display

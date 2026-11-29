@@ -1,7 +1,4 @@
-import {
-  createHostRoleCommands,
-  type HostRoles,
-} from "./host-roles.js";
+import { createHostRoleCommands, type HostRoles } from "./host-roles.js";
 import { createAuditCommands, type AuditLog } from "./audit-log.js";
 import { createPassCommands, type ThreadPasses } from "./thread-pass.js";
 import {
@@ -37,6 +34,7 @@ import {
   type LimitWindow,
   type ModelFamily,
   type PoolStatus,
+  type ParentAccountsStatus,
   type PoolStatusReport,
 } from "./contracts.js";
 import type { PoolOperations } from "./operations.js";
@@ -177,6 +175,42 @@ function formatAccounts(accounts: readonly AccountSummary[]): string {
   ].join("\n");
 }
 
+function formatParentAccounts(
+  parent: ParentAccountsStatus | null | undefined,
+): string {
+  if (parent == null) return "";
+  return [
+    `Parent pool (${parent.host}) — read-only`,
+    ...(!parent.available
+      ? [
+          parent.stale && parent.fetchedAt !== null
+            ? `Parent unavailable, showing data from ${new Date(parent.fetchedAt).toISOString()}`
+            : "Parent unavailable; no cached accounts shown.",
+        ]
+      : []),
+    ...(parent.available || parent.stale
+      ? [
+          "ID\tLabel\tEmail\tProvider\tEnabled\tStatus\t5h\t5h reset\t7d\t7d reset\tWindows",
+          ...parent.accounts.map((a) =>
+            [
+              a.id,
+              a.label,
+              a.email ?? "-",
+              a.provider,
+              a.enabled,
+              a.status,
+              formatUtilization(a.fiveHourUtilization),
+              formatReset(a.fiveHourResetAt),
+              formatUtilization(a.sevenDayUtilization),
+              formatReset(a.sevenDayResetAt),
+              formatLimitWindows(a.limitWindows),
+            ].join("\t"),
+          ),
+        ]
+      : []),
+  ].join("\n");
+}
+
 function formatStatus(status: PoolStatusReport): string {
   return [
     `Route: ${status.route}`,
@@ -216,6 +250,9 @@ function formatStatus(status: PoolStatusReport): string {
     formatEgress(status.egress, status.accounts),
     "",
     formatAccounts(status.accounts),
+    ...(status.parentAccounts == null
+      ? []
+      : ["", formatParentAccounts(status.parentAccounts)]),
   ].join("\n");
 }
 
@@ -539,12 +576,17 @@ export function registerPoolCli(
           options: { json: JSON_OPTION },
           run: (input) =>
             attempt(async () => {
-              const { accounts, egress } = await operations.status();
+              const { accounts, egress, parentAccounts } =
+                await operations.status({ includeParentAccounts: true });
               return {
                 exitCode: 0,
                 stdout: input.options.json
-                  ? json({ accounts, egress })
-                  : `${[formatAccounts(accounts), ...egressWarnings(egress, accounts)].join("\n")}\n`,
+                  ? json({
+                      accounts,
+                      egress,
+                      ...(parentAccounts == null ? {} : { parentAccounts }),
+                    })
+                  : `${[formatAccounts(accounts), ...egressWarnings(egress, accounts), ...(parentAccounts == null ? [] : ["", formatParentAccounts(parentAccounts)])].join("\n")}\n`,
               };
             }),
         }),
@@ -727,12 +769,15 @@ export function registerPoolCli(
           options: { json: JSON_OPTION },
           run: (input) =>
             attempt(async () => {
-              const [poolStatus, routedThreadsWithoutLocalLogin, threadSummary] =
-                await Promise.all([
-                  operations.status(),
-                  operations.routedThreadsWithoutLocalLogin(),
-                  threads?.summary() ?? null,
-                ]);
+              const [
+                poolStatus,
+                routedThreadsWithoutLocalLogin,
+                threadSummary,
+              ] = await Promise.all([
+                operations.status({ includeParentAccounts: true }),
+                operations.routedThreadsWithoutLocalLogin(),
+                threads?.summary() ?? null,
+              ]);
               const status: PoolStatusReport = {
                 ...poolStatus,
                 routedThreadsWithoutLocalLogin,

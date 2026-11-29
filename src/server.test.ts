@@ -8653,6 +8653,7 @@ describe("Account Pool nested proxy", () => {
   async function createChild(args: {
     parentUrl: string | null;
     parentMode?: "proxy" | "isolate";
+    now?: () => number;
   }): Promise<ReturnType<typeof createFakePluginHost>> {
     const dataDir = await mkdtemp(
       path.join(tmpdir(), "bb-account-pool-child-"),
@@ -8668,6 +8669,7 @@ describe("Account Pool nested proxy", () => {
     await testPlugin({
       usageUrl: "data:application/json,{}",
       availabilityTtlMs: 0,
+      ...(args.now === undefined ? {} : { now: args.now }),
       env:
         args.parentUrl === null
           ? {}
@@ -8871,6 +8873,143 @@ describe("Account Pool nested proxy", () => {
     expect(
       parent.records.filter((record) => record.url === "/v1/messages"),
     ).toHaveLength(0);
+  });
+
+  it.each([false, true])("exposes the parent allowlist through child Usage and CLI (error: %s)", async (hasError) => {
+    const fixture = await createFixture({ upstreamUrl: strayUpstream.url });
+    const quota = new QuotaStore(fixture.host.bb.storage.database());
+    quota.put({ ...quota.get(fixture.account.id), observedAt: 1000,
+      fiveHourUtilization: 0.25, fiveHourResetAt: 9000000,
+      error: hasError ? "private error detail" : null, representativeClaim: "private claim",
+    });
+    const denied = await fixture.host.harness.behavior.fetchHttp("GET", "/accounts");
+    expect(denied.status).toBe(401);
+    const response = await fixture.host.harness.behavior.fetchHttp("GET", "/accounts", { headers: authHeaders(fixture.key) });
+    const snapshot = await response.json() as { version: number; accounts: Record<string, unknown>[] };
+    expect(response.status).toBe(200);
+    expect(snapshot.version).toBe(1);
+    expect(Object.keys(snapshot.accounts[0]!).sort()).toEqual([
+      "id", "provider", "kind", "label", "email", "enabled", "status", "observedAt",
+      "limitWindows", "fiveHourUtilization", "fiveHourResetAt", "sevenDayUtilization", "sevenDayResetAt",
+      "familyWeekly", "subscriptionType", "rateLimitTier", "accessBlocked", "error", "heldUntil", "inFlight",
+    ].sort());
+    expect(snapshot.accounts[0]).toMatchObject({error: hasError});
+    expect(JSON.stringify(snapshot)).not.toContain("private");
+    snapshot.accounts.push({...snapshot.accounts[0]!, id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", enabled: false});
+    let accountReads = 0;
+    let clock = 10000;
+    const parent = await startUpstream((request, response) => {
+      if (request.url === "/accounts") accountReads++;
+      response.setHeader("content-type", "application/json");
+      response.end(JSON.stringify(request.url === "/accounts" ? snapshot : {claude: true, codex: false}));
+    });
+    cleanups.push(parent.close);
+    const child = await createChild({ parentUrl: parent.url, now: () => (clock += 30001) });
+    const id = `parent:${fixture.account.id}`;
+    const inventory = usageResourceListSchema.parse(await child.harness.behavior.callRpc(usageListMethod, {}));
+    expect(inventory.resources.map(r => r.id)).toEqual([id]);
+    const readsBeforeFetch = accountReads;
+    const result = usageMeasurementSchema.parse(await child.harness.behavior.callRpc(usageFetchMethod, {resourceId: id, refresh: true}));
+    expect(accountReads - readsBeforeFetch).toBe(1);
+    expect(result).toMatchObject({observedAt: 1000, usage: {status: hasError ? "error" : "ok"}});
+    if (!hasError) expect(result.usage).toMatchObject({windows: [expect.objectContaining({usedPercent: 25})]});
+    for (const cmd of [["status"], ["account", "list"]]) {
+      const human = await child.harness.behavior.runCli(cmd);
+      expect(human.stdout).toContain("Parent pool (");
+      expect(human.stdout).toContain("read-only");
+      const json = await child.harness.behavior.runCli([...cmd, "--json"]);
+      expect(JSON.parse(json.stdout)).toMatchObject({accounts: [], parentAccounts: {readOnly: true, accounts: [{id}, {id: "parent:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", enabled: false}]}});
+    }
+    for (const cmd of [["remove", id], ["enable", id], ["disable", id], ["priority", id, "1"], ["reorder", "claude", id], ["egress", id, "none"], ["refresh", id]]) {
+      const result = await child.harness.behavior.runCli(["account", ...cmd]);
+      expect(result.exitCode).not.toBe(0);
+      expect(result.stderr).toContain("managed on the parent pool");
+    }
+    await child.harness.behavior.runCli(["parent", "isolate"]);
+    expect(usageResourceListSchema.parse(await child.harness.behavior.callRpc(usageListMethod, {})).resources).toEqual([]);
+  });
+
+  it("retains stale parent rows and timestamps through outages and recovery", async () => {
+    const fixture = await createFixture({ upstreamUrl: strayUpstream.url });
+    const quota = new QuotaStore(fixture.host.bb.storage.database());
+    quota.setAccessBlocked(fixture.account.id, {
+      status: 403, type: "private type", message: "private message", observedAt: 1000,
+    });
+    quota.put({...quota.get(fixture.account.id), observedAt: 2000});
+    const snapshotResponse = await fixture.host.harness.behavior.fetchHttp("GET", "/accounts", {headers: authHeaders(fixture.key)});
+    const snapshot = await snapshotResponse.json();
+    expect(snapshot.accounts[0].accessBlocked).toEqual({status: 403});
+    expect(JSON.stringify(snapshot)).not.toContain("private");
+    let now = 10000;
+    let failing = true;
+    let accountReads = 0;
+    const parent = await startUpstream((request, response) => {
+      response.setHeader("content-type", "application/json");
+      if (request.url === "/accounts") {
+        accountReads++;
+        response.statusCode = failing ? 503 : 200;
+        response.end(JSON.stringify(failing ? {} : snapshot));
+      } else response.end(JSON.stringify({claude: true, codex: false}));
+    });
+    cleanups.push(parent.close);
+    const child = await createChild({parentUrl: parent.url, now: () => now});
+    const list = async () => usageResourceListSchema.parse(await child.harness.behavior.callRpc(usageListMethod, {}));
+    expect((await list()).resources).toEqual([]);
+    failing = false;
+    now += 30001;
+    const id = `parent:${fixture.account.id}`;
+    expect((await list()).resources.map(a => a.id)).toEqual([id]);
+    const good = await child.harness.behavior.callRpc(usageFetchMethod, {resourceId: id, refresh: true});
+    expect(good).toMatchObject({observedAt: 2000});
+    const fetchedAt = now;
+    failing = true;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      now += 30001;
+      expect((await list()).resources.map(a => a.id)).toEqual([id]);
+      expect(await child.harness.behavior.callRpc(usageFetchMethod, {resourceId: id, refresh: true})).toEqual(good);
+      const cli = await child.harness.behavior.runCli(["account", "list"]);
+      expect(cli.stdout).toContain(`Parent unavailable, showing data from ${new Date(fetchedAt).toISOString()}`);
+      expect(cli.stdout).toContain(id);
+      const json = await child.harness.behavior.runCli(["status", "--json"]);
+      expect(JSON.parse(json.stdout).parentAccounts).toMatchObject({available: false, stale: true, fetchedAt});
+    }
+    failing = false;
+    now += 30001;
+    const recovered = await child.harness.behavior.runCli(["status", "--json"]);
+    expect(JSON.parse(recovered.stdout).parentAccounts).toMatchObject({available: true, stale: false, fetchedAt: now});
+    expect(accountReads).toBe(5);
+  });
+
+  it("reads parent accounts only on display paths", async () => {
+    let accountReads = 0;
+    let now = 10000;
+    const parent = await startUpstream((request, response) => {
+      response.setHeader("content-type", "application/json");
+      if (request.url === "/accounts") accountReads++;
+      response.end(JSON.stringify(request.url === "/accounts" ? {version: 1, accounts: []} : {claude: true, codex: false}));
+    });
+    cleanups.push(parent.close);
+    const child = await createChild({parentUrl: parent.url, now: () => now});
+    const account = accountSchema.parse(await child.harness.behavior.callRpc("account.add", {
+      provider: "claude", source: {kind: "api-key", apiKey: "sk-synthetic"}, label: "Synthetic", priority: 100,
+    }));
+    await child.harness.behavior.callRpc("account.list", null);
+    for (const args of [["config"], ["config", "set", "egress", "optional"], ["account", "egress", account.id, "none"], ["account", "refresh", account.id]]) {
+      const result = await child.harness.behavior.runCli(args);
+      expect(result.exitCode, result.stderr).toBe(0);
+    }
+    await child.harness.behavior.callRpc(usageFetchMethod, {resourceId: account.id, refresh: true});
+    expect(accountReads).toBe(0);
+    for (const args of [["status"], ["account", "list"]]) {
+      now += 30001;
+      expect((await child.harness.behavior.runCli(args)).exitCode).toBe(0);
+    }
+    now += 30001;
+    await child.harness.behavior.callRpc("status.get", null);
+    now += 30001;
+    await child.harness.behavior.callRpc(usageListMethod, {});
+    expect(accountReads).toBe(4);
+    await child.harness.behavior.callRpc("account.remove", {id: account.id});
   });
 
   it("serves availability only to hub token holders", async () => {
@@ -9851,6 +9990,13 @@ describe("worker passes", () => {
         .entries.reverse();
     return { fixture, clock, calls, threads, env, pass, send, audit, callRpc };
   }
+
+  it("refuses thread and catalog principals on the accounts route", async () => {
+    const {fixture, pass, send} = await workerFixture();
+    expect(await send(await pass("thread-two"), "/accounts", "GET")).toBe(403);
+    expect(await send(await pass(null), "/accounts", "GET")).toBe(403);
+    expect(await send(fixture.key, "/accounts", "GET")).toBe(200);
+  });
 
   it("gives a worker thread its own pass for both providers and no hub token", async () => {
     const { fixture, env, pass } = await workerFixture({ codex: true });
