@@ -3055,6 +3055,24 @@ describe("Account Pool plugin", () => {
           "Claude Code limits Opus to a 200k context window behind a custom base URL; the hub forwards to Anthropic's API",
       },
       {
+        name: "DISABLE_TELEMETRY",
+        value: "1",
+        reason:
+          "Claude Code otherwise sends telemetry to api.anthropic.com directly, bypassing the hub and leaving from this machine's address",
+      },
+      {
+        name: "DISABLE_ERROR_REPORTING",
+        value: "1",
+        reason:
+          "Claude Code otherwise sends error reports directly, bypassing the hub and leaving from this machine's address",
+      },
+      {
+        name: "CLAUDE_CODE_GB_DISK_CACHE_WHEN_TELEMETRY_OFF",
+        value: "1",
+        reason:
+          "With telemetry off Claude Code downloads no feature flags; this keeps the flags this machine last downloaded",
+      },
+      {
         name: "BB_ACCOUNT_POOL_PARENT_URL",
         value: { serverPath: "/api/v1/plugins/account-pool-prewarm/http" },
         reason: "Account Pooler hub for nested bb servers on this machine",
@@ -8750,6 +8768,9 @@ describe("Account Pool nested proxy", () => {
       "ANTHROPIC_AUTH_TOKEN",
       "ENABLE_TOOL_SEARCH",
       "_CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL",
+      "DISABLE_TELEMETRY",
+      "DISABLE_ERROR_REPORTING",
+      "CLAUDE_CODE_GB_DISK_CACHE_WHEN_TELEMETRY_OFF",
       "ENABLE_PROMPT_CACHING_1H",
       "BB_ACCOUNT_POOL_PARENT_URL",
       "BB_ACCOUNT_POOL_PARENT_TOKEN",
@@ -10227,6 +10248,9 @@ describe("worker passes", () => {
         ANTHROPIC_AUTH_TOKEN: token,
         ENABLE_TOOL_SEARCH: "true",
         _CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL: "1",
+        DISABLE_TELEMETRY: "1",
+        DISABLE_ERROR_REPORTING: "1",
+        CLAUDE_CODE_GB_DISK_CACHE_WHEN_TELEMETRY_OFF: "1",
         [PARENT_URL_ENV]: expect.objectContaining({ serverPath: expect.any(String) }),
         [PARENT_TOKEN_ENV]: token,
       });

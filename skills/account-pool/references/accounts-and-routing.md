@@ -45,7 +45,18 @@ Code or Codex sessions receive the pool route and a distinct secret token for
 their machine. Claude Code also receives `ENABLE_TOOL_SEARCH=true`, so tool
 search stays on through the pool, and
 `_CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL=1`, so Opus keeps its 1M context
-window instead of the 200k fallback for custom base URLs.
+window instead of the 200k fallback for custom base URLs, and
+`DISABLE_TELEMETRY=1` and `DISABLE_ERROR_REPORTING=1`, so it sends no telemetry
+or error reports that would bypass the hub and leave from the machine's own
+address. Like any of these switches, `DISABLE_TELEMETRY` also stops Claude Code
+from downloading its feature flags, so Claude Code also receives
+`CLAUDE_CODE_GB_DISK_CACHE_WHEN_TELEMETRY_OFF=1`: pooled threads use the flags
+cached in that machine's `~/.claude.json` from its last download. Only a Claude
+Code session with telemetry on refreshes that cache; with no such session, the
+flags stay as last downloaded, and a machine that never downloaded them runs
+with the built-in defaults. `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` is not set: it would also
+turn off auto-update, plugin marketplace downloads and several other features.
+One direct call to api.anthropic.com remains at start.
 Codex receives `CODEX_OPENAI_BASE_URL` and the secret
 `CODEX_POOL_AUTH_TOKEN`; bb applies them as in-memory app-server config.
 Codex image generation and editing use the same authenticated pool route.
@@ -78,7 +89,12 @@ Account tables add columns for observed model-family buckets; JSON status
 exposes their utilization, reset, status, observation time, and source under
 `familyWeekly`. Selection skips an account whose requested family is spent
 while retaining it for other families. A present `metadata.user_id` account
-UUID is aligned with the selected OAuth account. Use `bb pool config` to
+UUID, including the empty one a pass-routed Claude Code sends, is aligned with
+the selected OAuth account, and its device id is replaced by a stable one
+derived from the CLI's device id and that account, so accounts served from one
+CLI home do not share a device. A CLI that is also signed in to an account
+directly therefore shows that account a second device for its pooled threads.
+Use `bb pool config` to
 inspect the full routing configuration and
 `bb pool config set <key> <value>` to update one value; `switchThreshold` must
 be greater than 0 and at most 1. Provider upstreams (api.anthropic.com,

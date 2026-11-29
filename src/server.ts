@@ -855,6 +855,24 @@ export function createAccountPoolPlugin(
           reason:
             "Claude Code limits Opus to a 200k context window behind a custom base URL; the hub forwards to Anthropic's API",
         },
+        {
+          name: "DISABLE_TELEMETRY",
+          value: "1",
+          reason:
+            "Claude Code otherwise sends telemetry to api.anthropic.com directly, bypassing the hub and leaving from this machine's address",
+        },
+        {
+          name: "DISABLE_ERROR_REPORTING",
+          value: "1",
+          reason:
+            "Claude Code otherwise sends error reports directly, bypassing the hub and leaving from this machine's address",
+        },
+        {
+          name: "CLAUDE_CODE_GB_DISK_CACHE_WHEN_TELEMETRY_OFF",
+          value: "1",
+          reason:
+            "With telemetry off Claude Code downloads no feature flags; this keeps the flags this machine last downloaded",
+        },
         ...(await subscriptionCacheEntries()),
         ...projectHeaderEntries(projectId),
       ]),

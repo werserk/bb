@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { z } from "zod";
 import type { ModelFamily } from "./contracts.js";
 import { modelFamily } from "./quota.js";
@@ -17,6 +18,7 @@ const accountUuidSchema = z.string().uuid().nullish();
 
 const ACCOUNT_COMPONENT =
   /(^|_)account_([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})(?=_|$)/iu;
+const DEVICE_COMPONENT = /^user_([0-9a-f]{16,128})(?=_)/iu;
 const SESSION_COMPONENT =
   /(?:^|_)session_([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/iu;
 
@@ -34,6 +36,16 @@ function affinityIdentifier(value: unknown): string | null {
     !/[\u0000-\u001f\u007f-\u009f]/u.test(value)
     ? value
     : null;
+}
+
+// Claude Code sends one device id for every account it is pointed at, so
+// requests of different accounts from one CLI home would share a device.
+// Each account gets its own stable device id instead, derived from the CLI's
+// device id and the account; the CLI's own id never leaves the hub.
+export function deviceForAccount(device: string, accountUuid: string): string {
+  return createHmac("sha256", device)
+    .update(`bb-account-pool device v1 ${accountUuid.toLowerCase()}`)
+    .digest("hex");
 }
 
 function parseUserId(userId: string): {
@@ -58,13 +70,19 @@ function parseUserId(userId: string): {
             ? null
             : parentSessionId,
         forAccount(accountUuid) {
-          if (
-            !originalAccount.success ||
-            originalAccount.data === undefined ||
-            originalAccount.data === accountUuid
-          )
-            return null;
-          return JSON.stringify({ ...encoded.data, account_uuid: accountUuid });
+          const account = encoded.data.account_uuid;
+          if (account !== "" && !originalAccount.success) return null;
+          if (account === undefined) return null;
+          const device = encoded.data.device_id;
+          const rewritten = {
+            ...encoded.data,
+            account_uuid: accountUuid,
+            ...(typeof device === "string" && device.length > 0
+              ? { device_id: deviceForAccount(device, accountUuid) }
+              : {}),
+          };
+          const result = JSON.stringify(rewritten);
+          return result === userId ? null : result;
         },
       };
     }
@@ -74,10 +92,16 @@ function parseUserId(userId: string): {
     parentSessionId: null,
     forAccount(accountUuid) {
       if (!ACCOUNT_COMPONENT.test(userId)) return null;
-      const rewritten = userId.replace(
-        ACCOUNT_COMPONENT,
-        (_match, prefix: string) => `${prefix}account_${accountUuid}`,
-      );
+      const rewritten = userId
+        .replace(
+          ACCOUNT_COMPONENT,
+          (_match, prefix: string) => `${prefix}account_${accountUuid}`,
+        )
+        .replace(
+          DEVICE_COMPONENT,
+          (_match, device: string) =>
+            `user_${deviceForAccount(device, accountUuid)}`,
+        );
       return rewritten === userId ? null : rewritten;
     },
   };
