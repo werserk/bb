@@ -519,7 +519,10 @@ export function createAccountPoolPlugin(
       addAccount: (authenticated, egressProxy) =>
         operations.addCodexOAuth(authenticated, egressProxy),
     });
-    if ((await accounts.list()).every((account) => !account.enabled)) {
+    if (
+      proxyingParent() === null &&
+      (await accounts.list()).every((account) => !account.enabled)
+    ) {
       bb.status.needsConfiguration(
         "Add and enable a Claude or Codex account with `bb pool account add`.",
       );
