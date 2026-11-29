@@ -181,7 +181,7 @@ export function createRpcHandlers(
     "codexLogin.cancel": (input) => ({
       cancelled: codexLogin.cancel(input),
     }),
-    "status.get": () => operations.status(),
+    "status.get": () => operations.status({ includeParentAccounts: true }),
     "status.routedThreads": () => operations.routedThreadsWithoutLocalLogin(),
     "token.rotate": ({ machine }) => operations.rotateToken(machine),
     "bypass.set": ({ threadId, bypassed }) =>

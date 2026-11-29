@@ -48,8 +48,11 @@ add a separate “Parent pool (host) — read-only” section (JSON: `parentAcco
 These rows use `parent:<id>`; mutation commands refuse them with “managed on the
 parent pool”. Disabled parent accounts remain visible in CLI status only.
 Parent reads share a 30-second cache and a two-second request timeout. An
-unreachable or incompatible parent yields no Usage rows and CLI marks the parent
-unavailable. Isolate mode never reads the parent account inventory.
+unreachable or incompatible parent preserves the last successful account snapshot,
+marked `stale: true` and `available: false` in CLI JSON. Human CLI shows “Parent
+unavailable, showing data from <time>”, using `fetchedAt` (the last successful
+snapshot fetch). Usage keeps each account's original `observedAt`. Before the
+first successful fetch there are no parent Usage rows. Isolate mode never reads the parent account inventory.
 
 The authenticated `GET /accounts` protocol returns a version-1 allowlisted
 snapshot: account identity and participation, operational status, quota windows,

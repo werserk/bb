@@ -162,7 +162,7 @@ describe("ParentAccounts", () => {
     const fetchImpl = vi.fn(async (_url: unknown) => Response.json({ version: 1, accounts: [], secret: "discard" }));
     const client = new ParentAccounts({ parent: {baseUrl: BASE_URL, token: TOKEN}, fetch: fetchImpl, now: () => now });
     const values = await Promise.all([client.get(), client.get()]);
-    expect(values[0]).toEqual({host: "127.0.0.1:38886", readOnly: true, available: true, accounts: []});
+    expect(values[0]).toEqual({host: "127.0.0.1:38886", readOnly: true, available: true, stale: false, fetchedAt: 0, accounts: []});
     expect(fetchImpl).toHaveBeenCalledTimes(1);
     await client.get();
     expect(fetchImpl).toHaveBeenCalledTimes(1);

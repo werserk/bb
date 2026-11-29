@@ -256,12 +256,14 @@ export class PoolOperations {
     return this.routing.isProviderEnabled(provider);
   }
 
-  async status(): Promise<PoolStatus> {
+  async status(
+    { includeParentAccounts = false }: { includeParentAccounts?: boolean } = {},
+  ): Promise<PoolStatus> {
     const hosts = await this.listHosts();
     await this.hubTokens.prune(hosts.map((host) => host.id));
     const [status, parentAccounts] = await Promise.all([
       this.hub.status(),
-      this.readParentAccounts(),
+      includeParentAccounts ? this.readParentAccounts() : null,
     ]);
     const hostNames = new Map(hosts.map((host) => [host.id, host.name]));
     const [claude, codex] = await Promise.all([

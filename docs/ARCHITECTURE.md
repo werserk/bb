@@ -49,8 +49,14 @@ isolate/no-parent bypasses it, including a mode recheck after the awaited fetch.
 Child IDs are prefixed `parent:`. Usage combines the enabled inventories and
 applies one existing mapping to both. Parent account keys are null because the
 protocol deliberately excludes provider identity keys. CLI retains local fields
-and adds `parentAccounts` separately; outage is explicit there and removes parent
-Usage rows. Mutation input schemas share `local-account-id.ts` so read-only IDs
+and adds `parentAccounts` separately. An outage retains the last successful
+snapshot with `stale: true`, `available: false` and its original `fetchedAt`;
+Usage keeps the parent's own `observedAt`. Before any success the inventory is empty.
+Operations include the inventory only on explicit display reads (`status.get`,
+CLI status/account list); internal status reads and mutations never await it.
+A parent Usage measurement takes one combined snapshot; local measurements still
+refresh and read back the local hub without fetching parent accounts.
+Mutation input schemas share `local-account-id.ts` so read-only IDs
 cannot reach local account writes; thread-policy selection refuses them too.
 Rollback ignores this additive wire endpoint and optional status field; routing,
 egress and stored records are unchanged.

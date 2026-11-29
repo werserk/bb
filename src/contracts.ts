@@ -311,6 +311,8 @@ export const parentAccountsStatusSchema = z
     host: z.string(),
     readOnly: z.literal(true),
     available: z.boolean(),
+    stale: z.boolean(),
+    fetchedAt: z.number().int().nonnegative().nullable(),
     accounts: z.array(
       parentAccountSchema.extend({ id: z.string().startsWith("parent:") }),
     ),

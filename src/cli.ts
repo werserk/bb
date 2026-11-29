@@ -181,7 +181,14 @@ function formatParentAccounts(
   if (parent == null) return "";
   return [
     `Parent pool (${parent.host}) — read-only`,
-    ...(parent.available
+    ...(!parent.available
+      ? [
+          parent.stale && parent.fetchedAt !== null
+            ? `Parent unavailable, showing data from ${new Date(parent.fetchedAt).toISOString()}`
+            : "Parent unavailable; no cached accounts shown.",
+        ]
+      : []),
+    ...(parent.available || parent.stale
       ? [
           "ID\tLabel\tEmail\tProvider\tEnabled\tStatus\t5h\t5h reset\t7d\t7d reset\tWindows",
           ...parent.accounts.map((a) =>
@@ -200,7 +207,7 @@ function formatParentAccounts(
             ].join("\t"),
           ),
         ]
-      : ["Parent unavailable; no cached accounts shown."]),
+      : []),
   ].join("\n");
 }
 
@@ -570,7 +577,7 @@ export function registerPoolCli(
           run: (input) =>
             attempt(async () => {
               const { accounts, egress, parentAccounts } =
-                await operations.status();
+                await operations.status({ includeParentAccounts: true });
               return {
                 exitCode: 0,
                 stdout: input.options.json
@@ -767,7 +774,7 @@ export function registerPoolCli(
                 routedThreadsWithoutLocalLogin,
                 threadSummary,
               ] = await Promise.all([
-                operations.status(),
+                operations.status({ includeParentAccounts: true }),
                 operations.routedThreadsWithoutLocalLogin(),
                 threads?.summary() ?? null,
               ]);

@@ -82,19 +82,22 @@ export function registerUsageSource(
         };
       },
       async [usageFetchMethod]({ resourceId, refresh }) {
+        const parentResource = resourceId.startsWith("parent:");
+        const snapshot = parentResource
+          ? await allAccounts()
+          : (await hub.status()).accounts;
         if (
-          !(await allAccounts()).some(
-            (account) =>
-              account.id === resourceId && visibleUsageAccount(account),
+          !snapshot.some(
+            account => account.id === resourceId && visibleUsageAccount(account),
           )
         )
           throw new Error("Usage resource no longer exists.");
-        // Parent observations are cached, never claim a new provider observation.
-        if (!resourceId.startsWith("parent:"))
-          await hub.refreshUsage(resourceId, refresh);
-        const accounts = (await allAccounts()).filter(
-          (account) =>
-            account.id === resourceId && visibleUsageAccount(account),
+        // Parent observations use one snapshot, preserving the original observedAt.
+        // Local refresh still reads back updated usage and checks enablement again.
+        if (!parentResource) await hub.refreshUsage(resourceId, refresh);
+        const measured = parentResource ? snapshot : (await hub.status()).accounts;
+        const accounts = measured.filter(
+          account => account.id === resourceId && visibleUsageAccount(account),
         );
         if (accounts.length === 0)
           throw new Error("Usage resource no longer exists.");

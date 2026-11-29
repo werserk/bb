@@ -155,13 +155,22 @@ export class ParentAccounts {
       return {
         ...base,
         available: true,
+        stale: false,
+        fetchedAt: this.options.now(),
         accounts: snapshot.accounts.map((account) => ({
           ...account,
           id: `parent:${account.id}`,
         })),
       };
     } catch {
-      return { ...base, available: false, accounts: [] };
+      const previous = this.cached?.value;
+      return {
+        ...base,
+        available: false,
+        stale: previous?.fetchedAt != null,
+        fetchedAt: previous?.fetchedAt ?? null,
+        accounts: previous?.accounts ?? [],
+      };
     }
   }
 }
