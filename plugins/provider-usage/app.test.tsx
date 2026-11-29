@@ -2,7 +2,6 @@
 import { cleanup, fireEvent, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { UsageProvider } from "./usage-schema.js";
-import type { PluginSidebarThread } from "@get-bb/plugin-sdk/app";
 import {
   loadPluginApp,
   mountPluginContentScripts,
@@ -27,205 +26,130 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function threadOnMachine(
-  hostId: string,
-  hostName: string,
-): PluginSidebarThread {
+const HOUR = 3_600_000;
+
+function entry(
+  id: string,
+  providerId: string,
+  displayName: string,
+  usage: UsageProvider["usage"],
+  extra: Partial<UsageProvider> = {},
+): UsageProvider {
   return {
-    id: "thread-active",
-    projectId: "project-one",
-    title: "Active thread",
-    titleFallback: null,
-    displayTitle: "Active thread",
-    parentThreadId: null,
-    parentNotifications: "auto",
-    lifecycleOwnerThreadId: null,
-    sourceThreadId: null,
-    sectionId: null,
-    originKind: null,
-    originPluginId: null,
-    providerId: "codex",
-    status: "idle",
-    runtimeStatus: "idle",
-    queuedWork: "none",
-    hasPendingInteraction: false,
-    activity: {
-      workflows: 0,
-      backgroundAgents: 0,
-      backgroundCommands: 0,
-      planMode: 0,
-    },
-    indicator: "none",
-    indicatorLabel: null,
-    isUnread: false,
-    isPinned: false,
-    pinnedAt: null,
-    pinSortKey: null,
-    isArchived: false,
-    archivedAt: null,
-    href: "/projects/project-one/threads/thread-active",
-    isHidden: false,
-    environment: null,
-    host: { id: hostId, name: hostName },
-    createdAt: 1,
-    updatedAt: 1,
-    lastReadAt: 1,
-    latestAttentionAt: 1,
+    id,
+    providerId,
+    accountLabel: null,
+    displayName,
+    logoUrl: `/api/v1/system/providers/${providerId}/logo`,
+    icon: null,
+    strings: { iconTint: null },
+    signInHint: "Sign in.",
+    expiredHint: "Sign in again.",
+    usage,
+    scope: "shared",
+    accountKey: null,
+    observedAt: usage?.status === "ok" ? Date.now() - 60_000 : null,
+    failure: null,
+    ...extra,
+  };
+}
+
+function weekly(
+  email: string,
+  fiveHour: number | null,
+  week: number,
+): UsageProvider["usage"] {
+  const resetsAt = (hours: number) =>
+    new Date(Date.now() + hours * HOUR).toISOString();
+  return {
+    status: "ok",
+    accountEmail: email,
+    planLabel: "Pro",
+    windows: [
+      ...(fiveHour === null
+        ? []
+        : [
+            {
+              kind: "five-hour" as const,
+              model: null,
+              label: "Five-hour limit",
+              usedPercent: fiveHour,
+              resetsAt: resetsAt(3),
+              cost: null,
+            },
+          ]),
+      {
+        kind: "weekly" as const,
+        model: null,
+        label: "Weekly limit",
+        usedPercent: week,
+        resetsAt: resetsAt(week >= 100 ? 12 : 51),
+        cost: null,
+      },
+    ],
+  };
+}
+
+function usageSnapshot() {
+  return {
+    machines: [
+      {
+        id: "host-m4",
+        displayName: "M4",
+        status: "connected",
+        error: null,
+        providers: [
+          entry(
+            "m4-codex",
+            "codex",
+            "Codex",
+            { status: "unauthenticated" },
+            {
+              scope: "host",
+            },
+          ),
+          entry(
+            "m4-opencode",
+            "acp-opencode-go",
+            "OpenCode Go",
+            weekly("go@example.com", 6, 18),
+            { scope: "host" },
+          ),
+        ],
+      },
+      {
+        id: "source:account-pool",
+        displayName: "Account Pooler",
+        status: "connected",
+        error: null,
+        providers: [
+          entry(
+            "pool-a",
+            "claude-code",
+            "Claude Code",
+            weekly("a@example.com", 17, 77),
+          ),
+          entry(
+            "pool-b",
+            "claude-code",
+            "Claude Code",
+            weekly("b@example.com", 0, 100),
+          ),
+          entry("pool-c", "claude-code", "Claude Code", null, {
+            accountLabel: "c@example.com",
+          }),
+          entry("pool-d", "codex", "Codex", weekly("d@example.com", 46, 82)),
+        ],
+      },
+    ],
   };
 }
 
 describe("provider usage footer disclosure", () => {
-  it("aggregates every machine and keeps machine and provider selection local to the card", async () => {
-    const pooledAccounts: UsageProvider[] = (
-      [
-        ["codex", "Codex", "team@example.com", 46],
-        ["codex", "Codex", "personal@example.com", 82],
-        ["claude-code", "Claude Code", "claude-team@example.com", 97],
-      ] as const
-    ).map(([providerId, displayName, email, usedPercent]) => ({
-      id: email,
-      providerId: providerId,
-      accountLabel: email,
-      displayName: displayName,
-      logoUrl: `/api/v1/system/providers/${providerId}/logo`,
-      icon: null,
-      strings: { iconTint: null },
-      signInHint: "Sign in.",
-      expiredHint: "Sign in again.",
-      usage: {
-        status: "ok",
-        accountEmail: email,
-        planLabel: "Pro",
-        windows: [
-          {
-            label: "Weekly limit",
-            usedPercent: usedPercent,
-            resetsAt:
-              email === "personal@example.com"
-                ? new Date(Date.now() + 51 * 60 * 60_000).toISOString()
-                : null,
-            cost: null,
-          },
-        ],
-      },
-    }));
+  it("shows one section per provider across machines and sources, with composite windows, rows on expand and tooltips", async () => {
     const fetchMock = vi.fn(
       async (_input: RequestInfo | URL, _init?: RequestInit) =>
-        new Response(
-          JSON.stringify({
-            ok: true,
-            result: {
-              machines: [
-                {
-                  id: "host-m4",
-                  displayName: "M4",
-                  status: "connected",
-                  error: null,
-                  providers: [
-                    {
-                      id: "claude-code",
-                      providerId: "claude-code",
-                      accountLabel: null,
-                      displayName: "Claude Code",
-                      logoUrl:
-                        "/api/v1/system/providers/claude-code/logo?h=claude",
-                      icon: null,
-                      strings: {
-                        iconTint: { light: "#D97757", dark: "#E38A6E" },
-                      },
-                      signInHint: "Sign in to Claude Code.",
-                      expiredHint: "Sign in to Claude Code again.",
-                      usage: {
-                        status: "ok",
-                        accountEmail: "claude@example.com",
-                        planLabel: "Max",
-                        windows: [
-                          {
-                            label: "Five-hour limit",
-                            usedPercent: 82,
-                            resetsAt: "2026-09-02T18:42:00.000Z",
-                            cost: null,
-                          },
-                        ],
-                      },
-                    },
-                    {
-                      id: "codex",
-                      providerId: "codex",
-                      accountLabel: null,
-                      displayName: "Codex",
-                      logoUrl: "/api/v1/system/providers/codex/logo?h=codex",
-                      icon: null,
-                      strings: { iconTint: null },
-                      signInHint: "Sign in to Codex.",
-                      expiredHint: "Sign in to Codex again.",
-                      usage: {
-                        status: "ok",
-                        accountEmail: "codex@example.com",
-                        planLabel: "Plus",
-                        windows: [
-                          {
-                            label: "Weekly limit",
-                            usedPercent: 37,
-                            resetsAt: null,
-                            cost: null,
-                          },
-                        ],
-                      },
-                    },
-                  ],
-                },
-                {
-                  id: "host-m5",
-                  displayName: "M5",
-                  status: "connected",
-                  error: null,
-                  providers: [
-                    {
-                      id: "codex",
-                      providerId: "codex",
-                      accountLabel: null,
-                      displayName: "Codex",
-                      logoUrl: "/api/v1/system/providers/codex/logo?h=codex",
-                      icon: null,
-                      strings: { iconTint: null },
-                      signInHint: "Sign in to Codex.",
-                      expiredHint: "Sign in to Codex again.",
-                      usage: {
-                        status: "ok",
-                        accountEmail: "codex@example.com",
-                        planLabel: "Plus",
-                        windows: [
-                          {
-                            label: "Weekly limit",
-                            usedPercent: 97,
-                            resetsAt: null,
-                            cost: null,
-                          },
-                        ],
-                      },
-                    },
-                  ],
-                },
-                {
-                  id: "source:account-pool",
-                  displayName: "Account Pooler",
-                  status: "connected",
-                  error: null,
-                  providers: pooledAccounts,
-                },
-                {
-                  id: "host-intel",
-                  displayName: "Intel",
-                  status: "disconnected",
-                  error: null,
-                  providers: [],
-                },
-              ],
-            },
-          }),
-          { status: 200, headers: { "content-type": "application/json" } },
-        ),
+        Response.json({ ok: true, result: usageSnapshot() }),
     );
     vi.stubGlobal("fetch", fetchMock);
     const app = await loadPluginApp(() => import("./app"));
@@ -240,7 +164,6 @@ describe("provider usage footer disclosure", () => {
       icon: "ChartColumn",
     });
     if (item?.kind !== "disclosure") throw new Error("missing disclosure");
-
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith(
         "/api/v1/plugins/bb--provider-usage/rpc/getUsage",
@@ -259,116 +182,107 @@ describe("provider usage footer disclosure", () => {
     const slot = renderSlot(
       item,
       { dismiss },
-      {
-        pluginId: "bb--provider-usage",
-        context: { threadId: "thread-active" },
-        sidebarThreads: {
-          threads: [threadOnMachine("host-m5", "M5")],
-        },
-      },
+      { pluginId: "bb--provider-usage" },
+    );
+    await waitFor(() =>
+      expect(
+        slot.container.querySelectorAll("[data-usage-section]").length,
+      ).toBe(3),
     );
     expect(
-      slot.getByRole("button", { name: "Usage machine: Account Pooler" }),
-    ).toBeTruthy();
-    expect(
-      slot
-        .getByRole("tab", { name: "All accounts" })
-        .getAttribute("aria-selected"),
-    ).toBe("true");
-    expect(
-      slot.getAllByRole("region").map((row) => row.getAttribute("aria-label")),
-    ).toEqual([
-      "Codex team@example.com",
-      "Codex personal@example.com",
-      "Claude Code claude-team@example.com",
-    ]);
-    expect(
-      slot
-        .getAllByRole("region")
-        .map((row) =>
-          row
-            .querySelector('[data-provider-kind="agent"]')
-            ?.getAttribute("data-provider-id"),
-        ),
-    ).toEqual(["codex", "codex", "claude-code"]);
+      [...slot.container.querySelectorAll("[data-usage-section]")].map(
+        (section) => section.getAttribute("data-usage-section"),
+      ),
+    ).toEqual(["claude-code", "codex", "acp-opencode-go"]);
+    expect(slot.queryByRole("tablist")).toBeNull();
+    expect(slot.queryByRole("button", { name: /Usage machine/ })).toBeNull();
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith(
         "/api/v1/plugins/bb--provider-usage/rpc/getUsage",
         expect.objectContaining({
           body: JSON.stringify({
             force: false,
-            machineIds: ["source:account-pool"],
+            machineIds: null,
             maxAgeMs: 2 * 60_000,
-            providerIds: ["codex", "claude-code"],
+            providerIds: ["acp-opencode-go", "claude-code", "codex"],
           }),
         }),
       ),
     );
-    fireEvent.pointerDown(
-      slot.getByRole("button", { name: "Usage machine: Account Pooler" }),
-      { button: 0 },
-    );
-    fireEvent.click(slot.getByRole("menuitemradio", { name: "M5" }));
-    const machinePicker = slot.getByRole("button", {
-      name: "Usage machine: M5",
-    });
-    expect(
-      slot.getByRole("heading", { name: "codex@example.com" }),
-    ).toBeTruthy();
-    expect(slot.getByText("97%")).toBeTruthy();
-    expect(
-      localStorage.getItem("bb.bb--provider-usage.selected-machine.v1"),
-    ).toBe("host-m5");
 
-    fireEvent.pointerDown(machinePicker, { button: 0 });
-    fireEvent.click(slot.getByRole("menuitemradio", { name: "M4" }));
-    const allTab = slot.getByRole("tab", { name: "All accounts" });
-    const claudeTab = slot.getByRole("tab", { name: "Claude Code" });
-    const codexTab = slot.getByRole("tab", { name: "Codex" });
-    fireEvent.keyDown(allTab, { key: "ArrowRight" });
-    expect(claudeTab.getAttribute("aria-selected")).toBe("true");
+    const claude = slot.getByRole("region", { name: "Claude Code" });
+    expect(claude.textContent).toContain("1 of 3 ready");
+    expect(claude.textContent).toContain("1 new");
+    const weekRow = claude.querySelector('[data-usage-row="7d"]')!;
     expect(
-      slot
-        .getByRole("button", { name: "Usage machine: M4" })
-        .closest('[data-provider-usage-header=""]'),
-    ).toBe(claudeTab.closest('[data-provider-usage-header=""]'));
-    expect(
-      claudeTab.querySelector("[data-provider-logo*='claude-code']"),
-    ).not.toBeNull();
-    expect(
-      codexTab.querySelector("[data-provider-logo*='/codex/']"),
-    ).not.toBeNull();
-    expect(
-      slot.getByRole("heading", { name: "claude@example.com" }),
-    ).toBeTruthy();
-    expect(slot.getByText("82%")).toBeTruthy();
-
-    fireEvent.click(codexTab);
-    expect(
-      slot.getByRole("heading", { name: "codex@example.com" }),
-    ).toBeTruthy();
-    expect(slot.getByText("37%")).toBeTruthy();
-    fireEvent.keyDown(codexTab, { key: "ArrowLeft" });
-    expect(claudeTab.getAttribute("aria-selected")).toBe("true");
-
-    fireEvent.pointerDown(
-      slot.getByRole("button", { name: "Usage machine: M4" }),
-      { button: 0 },
-    );
-    fireEvent.click(slot.getByRole("menuitemradio", { name: "Intel" }));
-    expect(
-      slot.getByText(
-        "Intel is offline. Usage will refresh when it reconnects.",
+      [...weekRow.querySelectorAll("[data-slot-kind]")].map((slotEl) =>
+        slotEl.getAttribute("data-slot-kind"),
       ),
-    ).toBeTruthy();
+    ).toEqual(["open", "full", "nodata"]);
+    expect(weekRow.textContent).toContain("1/3");
+    const fiveHourRow = claude.querySelector('[data-usage-row="5h"]')!;
+    expect(fiveHourRow.textContent).toContain("2/3");
+    expect(
+      slot.getByRole("region", { name: "OpenCode Go" }).textContent,
+    ).toContain("18%");
+
+    expect(
+      slot.queryByRole("list", { name: "Claude Code accounts" }),
+    ).toBeNull();
+    const toggle = slot.getByRole("button", {
+      name: "Show Claude Code accounts",
+    });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    const rows = slot.getByRole("list", { name: "Claude Code accounts" });
+    expect(
+      [...rows.querySelectorAll('[role="listitem"]')].map(
+        (row) => row.textContent,
+      ),
+    ).toEqual([
+      expect.stringContaining("a@example.com"),
+      expect.stringContaining("b@example.com"),
+      expect.stringContaining("c@example.comno data yet"),
+    ]);
+
+    const fullSlot = weekRow.querySelector<HTMLElement>(
+      '[data-slot-kind="full"]',
+    )!;
+    expect(fullSlot.tabIndex).toBe(0);
+    fireEvent.keyDown(document, { key: "Tab" });
+    fullSlot.focus();
+    await waitFor(() =>
+      expect(slot.getByRole("tooltip").textContent).toContain(
+        "b@example.com · Pro",
+      ),
+    );
+    expect(slot.getByRole("tooltip").textContent).toContain(
+      "Full. Back in 12h",
+    );
+    const hostEscape = vi.fn();
+    const hostListener = (event: KeyboardEvent) => {
+      if (event.key === "Escape") hostEscape();
+    };
+    window.addEventListener("keydown", hostListener);
+    fireEvent.keyDown(fullSlot, { key: "Escape" });
+    await waitFor(() => expect(slot.queryByRole("tooltip")).toBeNull());
+    expect(hostEscape).not.toHaveBeenCalled();
+    fireEvent.keyDown(fullSlot, { key: "Escape" });
+    expect(hostEscape).toHaveBeenCalledOnce();
+    window.removeEventListener("keydown", hostListener);
+
     fireEvent.click(
       slot.getByRole("button", { name: "Collapse provider usage" }),
     );
     expect(dismiss).toHaveBeenCalledOnce();
+
     const reloadButton = slot.getByRole("button", {
       name: "Reload provider usage",
-    }) as HTMLButtonElement;
-    await waitFor(() => expect(reloadButton.disabled).toBe(false));
+    });
+    await waitFor(() =>
+      expect(reloadButton.hasAttribute("disabled")).toBe(false),
+    );
     const callsBeforeManualRefresh = fetchMock.mock.calls.length;
     fireEvent.click(reloadButton);
     await waitFor(() =>
@@ -378,9 +292,9 @@ describe("provider usage footer disclosure", () => {
       expect.objectContaining({
         body: JSON.stringify({
           force: true,
-          machineIds: ["host-intel"],
+          machineIds: null,
           maxAgeMs: 0,
-          providerIds: [],
+          providerIds: ["acp-opencode-go", "claude-code", "codex"],
         }),
       }),
     );
@@ -391,58 +305,20 @@ describe("provider usage footer disclosure", () => {
     const callsBeforeFocus = fetchMock.mock.calls.length;
     window.dispatchEvent(new Event("focus"));
     await waitFor(() =>
-      expect(fetchMock).toHaveBeenCalledTimes(callsBeforeFocus + 1),
+      expect(fetchMock.mock.calls.length).toBeGreaterThan(callsBeforeFocus),
     );
-    expect(fetchMock.mock.calls.at(-1)?.[1]).toEqual(
-      expect.objectContaining({
-        body: JSON.stringify({
-          force: false,
-          machineIds: null,
-          maxAgeMs: 5 * 60_000,
-          providerIds: [],
-        }),
-      }),
-    );
-
-    now.mockRestore();
-    fireEvent.pointerDown(
-      slot.getByRole("button", { name: "Usage machine: Intel" }),
-      { button: 0 },
-    );
-    fireEvent.click(
-      slot.getByRole("menuitemradio", { name: "Account Pooler" }),
-    );
-    expect(slot.getAllByRole("tab")).toHaveLength(3);
-    const poolCodexTab = slot.getByRole("tab", { name: "Codex" });
     expect(
-      slot.container.querySelector("[data-provider-usage-tone]"),
-    ).toBeNull();
-    fireEvent.click(poolCodexTab);
-    expect(
-      poolCodexTab.querySelector("[data-provider-logo*='/codex/']"),
-    ).not.toBeNull();
-    expect(poolCodexTab.querySelector("[data-provider-usage-tone]")).toBeNull();
-    expect(
-      slot
-        .getByRole("tab", { name: "Claude Code" })
-        .querySelector('[data-provider-usage-tone="critical"]'),
-    ).not.toBeNull();
-    expect(slot.getAllByText("team@example.com")).toHaveLength(1);
-    expect(slot.getAllByText("personal@example.com")).toHaveLength(1);
-    expect(slot.getByText("46%")).toBeTruthy();
-    expect(slot.getByText("2d 3h")).toBeTruthy();
-    expect(
-      slot.getAllByRole("heading").map((heading) => heading.textContent),
-    ).toEqual(["team@example.com", "personal@example.com"]);
-    const windowButton = slot.getByRole("button", {
-      name: "Weekly limit: 46% used. Reset time not reported",
+      fetchMock.mock.calls
+        .slice(callsBeforeFocus)
+        .map((call) => JSON.parse(String(call[1]?.body)) as unknown),
+    ).toContainEqual({
+      force: false,
+      machineIds: null,
+      maxAgeMs: 5 * 60_000,
+      providerIds: [],
     });
-    fireEvent.click(windowButton);
-    expect(slot.getByText("Reset time not reported.")).toBeTruthy();
-    expect(slot.getByText("82%")).toBeTruthy();
-    fireEvent.click(slot.getByRole("tab", { name: "Claude Code" }));
-    expect(slot.getByText("claude-team@example.com")).toBeTruthy();
-    expect(slot.queryByText("personal@example.com")).toBeNull();
+    now.mockRestore();
+
     const diagnostics = vi
       .spyOn(console, "warn")
       .mockImplementation(() => undefined);
@@ -467,7 +343,7 @@ describe("provider usage footer disclosure", () => {
           slot.getByText("Couldn’t refresh. Showing last update."),
         ).toBeTruthy(),
       );
-      expect(slot.getByText("claude-team@example.com")).toBeTruthy();
+      expect(slot.getByRole("region", { name: "Claude Code" })).toBeTruthy();
       expect(
         slot.queryByText(/Unexpected token|bb connect|invalid JSON/i),
       ).toBeNull();
@@ -485,14 +361,133 @@ describe("provider usage footer disclosure", () => {
   }, 15_000);
 });
 
+it.each([false, true])(
+  "shows a source whose first inventory failed (other sources working: %s)",
+  async (withOther) => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json({
+          ok: true,
+          result: {
+            machines: [
+              ...(withOther
+                ? [
+                    {
+                      id: "m4",
+                      displayName: "M4",
+                      status: "connected",
+                      providers: [
+                        entry(
+                          "go",
+                          "acp-opencode-go",
+                          "OpenCode Go",
+                          {
+                            status: "ok",
+                            accountEmail: null,
+                            planLabel: null,
+                            windows: [
+                              {
+                                label: "Five-hour limit",
+                                kind: "five-hour",
+                                usedPercent: 18,
+                                resetsAt: null,
+                                cost: null,
+                              },
+                            ],
+                          },
+                          { scope: "host" },
+                        ),
+                      ],
+                      error: null,
+                    },
+                  ]
+                : []),
+              {
+                id: "source:pool",
+                displayName: "Account Pooler",
+                status: "connected",
+                providers: [],
+                error: "Usage resources could not be listed.",
+              },
+            ],
+          },
+        }),
+      ),
+    );
+    const app = await loadPluginApp(() => import("./app"));
+    const mounted = await mountPluginContentScripts(app, {
+      pluginId: "bb--provider-usage",
+    });
+    const item = app.experimentalSidebarFooterItems[0];
+    if (item?.kind !== "disclosure") throw new Error("missing disclosure");
+    const slot = renderSlot(
+      item,
+      { dismiss: vi.fn() },
+      { pluginId: "bb--provider-usage" },
+    );
+    await waitFor(() =>
+      expect(
+        slot.getByText("Account Pooler · Usage resources could not be listed."),
+      ).toBeTruthy(),
+    );
+    expect(slot.queryByText(/No accounts report usage yet/u)).toBeNull();
+    expect(slot.queryByText("18%") !== null).toBe(withOther);
+    await mounted.lifecycle.dispose();
+  },
+);
+
+it("shows a failing entry's own error row without the last-update notice", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () =>
+      Response.json({
+        ok: true,
+        result: {
+          machines: [
+            {
+              id: "m4",
+              displayName: "M4",
+              status: "connected",
+              providers: [
+                entry("go", "acp-opencode-go", "OpenCode Go", null, {
+                  scope: "host",
+                  failure: "Go usage API returned 500.",
+                }),
+              ],
+              error: "Some usage could not be refreshed.",
+            },
+          ],
+        },
+      }),
+    ),
+  );
+  const app = await loadPluginApp(() => import("./app"));
+  const mounted = await mountPluginContentScripts(app, {
+    pluginId: "bb--provider-usage",
+  });
+  const item = app.experimentalSidebarFooterItems[0];
+  if (item?.kind !== "disclosure") throw new Error("missing disclosure");
+  const slot = renderSlot(
+    item,
+    { dismiss: vi.fn() },
+    { pluginId: "bb--provider-usage" },
+  );
+  await waitFor(() =>
+    expect(
+      slot.getByText("Usage unavailable · Go usage API returned 500."),
+    ).toBeTruthy(),
+  );
+  expect(slot.queryByText("Couldn’t refresh. Showing last update.")).toBeNull();
+  await mounted.lifecycle.dispose();
+});
+
 it.each([
   ["empty", "No accounts report usage yet."],
-  ["expired", "Sign in again in the source plugin’s settings."],
-  [
-    "unauthenticated",
-    "Sign in to this account in the source plugin’s settings.",
-  ],
+  ["expired", "Usage unavailable · Session expired"],
+  ["unauthenticated", "Usage unavailable · Signed out"],
   ["no-limits", "No usage limits reported for this plan."],
+  ["not-observed", "No reading yet"],
   ["source-error", "Couldn’t refresh. Showing last update."],
 ] as const)("renders the %s shared-source state", async (state, expected) => {
   const usage: UsageProvider["usage"] =
@@ -503,7 +498,7 @@ it.each([
           accountEmail: "review@example.com",
           planLabel: null,
           windows:
-            state === "no-limits"
+            state === "no-limits" || state === "not-observed"
               ? []
               : [
                   {
@@ -525,6 +520,7 @@ it.each([
     signInHint: "Sign in to this account in the source plugin’s settings.",
     expiredHint: "Sign in again in the source plugin’s settings.",
     usage,
+    observedAt: state === "not-observed" ? null : Date.now() - 60_000,
   };
   vi.stubGlobal(
     "fetch",

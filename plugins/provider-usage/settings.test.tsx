@@ -234,12 +234,24 @@ describe("UsageSettingsContent", () => {
       planLabel: null,
       windows: [],
     };
+    third.observedAt = Date.now() - 60_000;
+    const fourth = account("just-added");
+    fourth.usage = {
+      status: "ok",
+      accountEmail: "just-added@example.com",
+      planLabel: "Pro",
+      windows: [],
+    };
+    fourth.observedAt = null;
     const html = renderContent({
-      machines: [machine("source:pool", [first, second, third])],
+      machines: [machine("source:pool", [first, second, third, fourth])],
     });
     expect(html).toContain("Sign in again.");
     expect(html).toContain("Session expired.");
-    expect(html).toContain("No usage limits reported for this plan.");
+    expect(
+      html.match(/No usage limits reported for this plan\./gu),
+    ).toHaveLength(1);
+    expect(html).toContain("No reading yet.");
     expect(html).not.toContain("0% used");
   });
 });

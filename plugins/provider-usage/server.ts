@@ -21,6 +21,10 @@ import {
   type UsageResource as Resource,
 } from "./usage-source-contract.js";
 
+const REFRESH_FAILED_MESSAGE = "Usage could not be refreshed.";
+
+class UsageSourceError extends Error {}
+
 interface SourceResult {
   pluginId: string;
   label: string | null;
@@ -69,11 +73,14 @@ function normalizedUsage(
         status: "ok",
         accountEmail: usage.accountEmail || null,
         planLabel: usage.planLabel || null,
+        plan: usage.plan ?? null,
         windows: usage.windows.map((window) => ({
           label: window.label,
           usedPercent: window.usedPercent,
           resetsAt: window.resetsAt || null,
           cost: window.cost ?? null,
+          kind: window.kind ?? "custom",
+          model: window.model || null,
         })),
       };
     case "not_installed":
@@ -126,6 +133,7 @@ function resourceProvider(
   measurement: UsageMeasurement | undefined,
   pluginId: string,
   providers: Provider[],
+  failure: string | null,
 ): UsageProvider {
   const metadata = providers.find(
     (provider) => provider.id === resource.providerId,
@@ -152,6 +160,10 @@ function resourceProvider(
       resource.scope.kind === "shared"
         ? (measurement?.usage.accountEmail ?? resource.label)
         : null,
+    scope: resource.scope.kind,
+    accountKey: measurement?.accountKey ?? resource.accountKey ?? null,
+    observedAt: measurement?.observedAt ?? null,
+    failure,
   };
 }
 
@@ -161,7 +173,7 @@ export default function providerUsagePlugin(bb: BbPluginApi): void {
     string,
     { value: UsageMeasurement; loadedAt: number }
   >();
-  const failures = new Set<string>();
+  const failures = new Map<string, string>();
   const pending = new Map<
     string,
     { force: boolean; promise: Promise<UsageMeasurement> }
@@ -191,7 +203,9 @@ export default function providerUsagePlugin(bb: BbPluginApi): void {
       .then((raw) => {
         const value = normalizeUsageMeasurement(raw);
         if (value.usage.status === "error")
-          throw new Error("Usage could not be refreshed.");
+          throw new UsageSourceError(
+            value.usage.message || REFRESH_FAILED_MESSAGE,
+          );
         measurements.set(key, { value, loadedAt: Date.now() });
         failures.delete(key);
         return value;
@@ -202,18 +216,11 @@ export default function providerUsagePlugin(bb: BbPluginApi): void {
   };
   const readUsage = async (request: UsageRequest): Promise<UsageSnapshot> => {
     const hostId = request.machineIds?.find((id) => !id.startsWith("source:"));
-    const [hosts, sources, providers, config] = await Promise.all([
+    const [hosts, sources, config] = await Promise.all([
       bb.sdk.hosts
         .list()
         .then((hosts) => hosts.filter((host) => host.type !== "ephemeral")),
       bb.sdk.plugins.experimental_discoverRpc({ method: usageListMethod }),
-      bb.sdk.providers
-        .list(
-          hostId === undefined
-            ? { capability: "usage" }
-            : { capability: "usage", hostId },
-        )
-        .catch(() => []),
       bb.sdk.system.config().catch(() => null),
     ]);
     hosts.sort(
@@ -298,12 +305,45 @@ export default function providerUsagePlugin(bb: BbPluginApi): void {
             return;
           try {
             await fetchResource(source.pluginId, resource.id, request.force);
-          } catch {
-            failures.add(key);
+          } catch (error) {
+            failures.set(
+              key,
+              error instanceof UsageSourceError
+                ? error.message
+                : REFRESH_FAILED_MESSAGE,
+            );
           }
         }),
       );
     }
+    const providerHosts = new Set(
+      [...inventories.values()].flatMap((source) =>
+        source.resources.flatMap(({ scope }) =>
+          scope.kind === "host" &&
+          hosts.some(
+            (host) => host.id === scope.hostId && host.status === "connected",
+          )
+            ? [scope.hostId]
+            : [],
+        ),
+      ),
+    );
+    providerHosts.delete(hostId ?? config?.primaryHostId ?? "");
+    const providers: Provider[] = [];
+    for (const list of await Promise.all(
+      [hostId, ...providerHosts].map((id) =>
+        bb.sdk.providers
+          .list(
+            id === undefined
+              ? { capability: "usage" }
+              : { capability: "usage", hostId: id },
+          )
+          .catch(() => []),
+      ),
+    ))
+      for (const provider of list)
+        if (!providers.some((known) => known.id === provider.id))
+          providers.push(provider);
     const machines: UsageMachine[] = hosts.map((host) => ({
       id: host.id,
       displayName: host.name,
@@ -355,7 +395,13 @@ export default function providerUsagePlugin(bb: BbPluginApi): void {
         const key = keyOf(source.pluginId, resource.id);
         const cached = measurements.get(key);
         machine.providers.push(
-          resourceProvider(resource, cached?.value, source.pluginId, providers),
+          resourceProvider(
+            resource,
+            cached?.value,
+            source.pluginId,
+            providers,
+            failures.get(key) ?? null,
+          ),
         );
         if (source.error !== null || failures.has(key))
           machine.error = "Some usage could not be refreshed.";

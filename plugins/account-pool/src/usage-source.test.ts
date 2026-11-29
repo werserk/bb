@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { usagePlan, usageWindowLabel } from "./usage-source.js";
+import { usagePlan, usageReading, usageWindowLabel } from "./usage-source.js";
 
 describe("usage presentation labels", () => {
   it("names known windows consistently and retains other durations", () => {
@@ -31,5 +31,71 @@ describe("usage presentation labels", () => {
     expect(
       usagePlan({ subscriptionType: null, rateLimitTier: null }),
     ).toBeNull();
+  });
+});
+
+describe("usage reading", () => {
+  const unobserved: Parameters<typeof usageReading>[0] = {
+    limitWindows: [],
+    familyWeekly: {
+      fable: null,
+      sonnet: null,
+      opus: null,
+      haiku: null,
+      other: null,
+    },
+    subscriptionType: "max",
+    rateLimitTier: "default_claude_max_5x",
+    email: "a@example.com",
+    error: null,
+  };
+  it("reports an account without a first reading as ok with no windows", () => {
+    expect(usageReading(unobserved)).toEqual({
+      status: "ok",
+      plan: { id: "max", multiplier: null },
+      accountEmail: "a@example.com",
+      planLabel: "Max",
+      windows: [],
+    });
+  });
+  it("keeps a failed collection an error", () => {
+    expect(
+      usageReading({ ...unobserved, error: "upstream 500" }),
+    ).toMatchObject({
+      status: "error",
+      message:
+        "Usage could not be collected for this account. Try refreshing usage.",
+    });
+  });
+  it("maps observed windows", () => {
+    expect(
+      usageReading({
+        ...unobserved,
+        limitWindows: [
+          {
+            slot: "primary",
+            windowMinutes: 300,
+            utilization: 0.42,
+            resetAt: Date.parse("2026-11-29T20:00:00Z"),
+            status: null,
+            observedAt: 1,
+            source: "usage",
+          },
+        ],
+      }),
+    ).toMatchObject({
+      status: "ok",
+      windows: [
+        {
+          kind: "five-hour",
+          id: "primary",
+          label: "Five-hour limit",
+          usedPercent: 42,
+          resetsAt: "2026-11-29T20:00:00.000Z",
+          model: null,
+          cost: null,
+        },
+      ],
+    });
   });
 });

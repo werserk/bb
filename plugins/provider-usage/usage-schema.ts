@@ -6,11 +6,25 @@ const costSchema = z.strictObject({
   limitUsdCents: z.number().check(z.positive()),
 });
 
+export const usageWindowKindSchema = z.enum([
+  "five-hour",
+  "daily",
+  "weekly",
+  "custom",
+]);
+
 export const usageWindowSchema = z.strictObject({
   label: nonemptyStringSchema,
   usedPercent: z.number(),
   resetsAt: z.nullable(nonemptyStringSchema),
   cost: z.nullable(costSchema),
+  kind: z.optional(usageWindowKindSchema),
+  model: z.optional(z.nullable(nonemptyStringSchema)),
+});
+
+const usagePlanSchema = z.strictObject({
+  id: nonemptyStringSchema,
+  multiplier: z.nullable(z.number()),
 });
 
 export const providerUsageSchema = z.discriminatedUnion("status", [
@@ -18,6 +32,7 @@ export const providerUsageSchema = z.discriminatedUnion("status", [
     status: z.literal("ok"),
     accountEmail: z.nullable(nonemptyStringSchema),
     planLabel: z.nullable(nonemptyStringSchema),
+    plan: z.optional(z.nullable(usagePlanSchema)),
     windows: z.array(usageWindowSchema),
   }),
   z.strictObject({ status: z.literal("not_installed") }),
@@ -45,6 +60,10 @@ export const usageProviderSchema = z.strictObject({
   signInHint: nonemptyStringSchema,
   expiredHint: nonemptyStringSchema,
   usage: z.nullable(providerUsageSchema),
+  scope: z.optional(z.enum(["shared", "host"])),
+  accountKey: z.optional(z.nullable(nonemptyStringSchema)),
+  observedAt: z.optional(z.nullable(z.number())),
+  failure: z.optional(z.nullable(nonemptyStringSchema)),
 });
 
 export const usageMachineSchema = z.strictObject({
@@ -66,21 +85,10 @@ export const usageRpcSuccessSchema = z.strictObject({
 
 export type ProviderUsage = z.infer<typeof providerUsageSchema>;
 export type UsageWindow = z.infer<typeof usageWindowSchema>;
+export type UsageWindowKind = z.infer<typeof usageWindowKindSchema>;
 export type UsageProvider = z.infer<typeof usageProviderSchema>;
 export type UsageMachine = z.infer<typeof usageMachineSchema>;
 export type UsageSnapshot = z.infer<typeof usageSnapshotSchema>;
-
-export function providerUsageTone(
-  provider: UsageProvider,
-): "warning" | "critical" | null {
-  if (provider.usage?.status !== "ok") return null;
-  const usedPercent = Math.max(
-    0,
-    ...provider.usage.windows.map((window) => window.usedPercent),
-  );
-  if (usedPercent >= 95) return "critical";
-  return usedPercent >= 80 ? "warning" : null;
-}
 
 export function selectUsageMachine(
   machines: UsageMachine[],

@@ -5,6 +5,8 @@ import {
 } from "@get-bb/plugin-sdk/testing";
 import plugin from "./server.js";
 import { usageListMethod, usageFetchMethod } from "./usage-source-contract.js";
+import { groupUsage } from "./usage-groups.js";
+import type { UsageSnapshot } from "./usage-schema.js";
 
 it("lists cheaply, fetches only the selected source/provider, preserves failed measurements, and evicts removed resources", async () => {
   let enabled = true;
@@ -173,9 +175,13 @@ it("lists cheaply, fetches only the selected source/provider, preserves failed m
           id: "source:pool",
           error: "Some usage could not be refreshed.",
           providers: [
-            { usage: { status: "ok" } },
-            { usage: { status: "ok" } },
-            { usage: null },
+            {
+              usage: { status: "ok" },
+              observedAt: 123,
+              failure: "Usage could not be refreshed.",
+            },
+            { usage: { status: "ok" }, scope: "shared" },
+            { usage: null, failure: null },
           ],
         },
       ],
@@ -339,9 +345,21 @@ it("collapses known account observations per machine, preserves unknown identiti
           providers: [
             {
               id: "adapter:account",
+              scope: "host",
+              accountKey: "issuer:account:1",
+              observedAt: 123,
+              failure: null,
               usage: {
                 planLabel: "Max (20x)",
-                windows: [{ label: "Weekly limit", usedPercent: 42 }],
+                plan: { id: "max", multiplier: 20 },
+                windows: [
+                  {
+                    label: "Weekly limit",
+                    usedPercent: 42,
+                    kind: "weekly",
+                    model: null,
+                  },
+                ],
               },
             },
             { id: "adapter:unknown", usage: null },
@@ -354,4 +372,256 @@ it("collapses known account observations per machine, preserves unknown identiti
   } finally {
     await harness.lifecycle.dispose();
   }
+});
+
+it("keeps a source-reported error message next to the last good measurement", async () => {
+  let failing = false;
+  const { bb, harness } = createFakePluginHost({
+    sdk: {
+      system: { config: async () => ({ primaryHostId: null }) },
+      hosts: { list: async () => [] },
+      providers: { list: async () => [] },
+      plugins: {
+        experimental_discoverRpc: async () => [
+          { pluginId: "keys", displayName: "Keys" },
+        ],
+        callRpc: async ({ method }) =>
+          method === usageListMethod
+            ? {
+                label: "Keys",
+                resources: [
+                  {
+                    id: "key",
+                    providerId: "acp-keys",
+                    label: "Key",
+                    scope: { kind: "shared" },
+                  },
+                ],
+              }
+            : failing
+              ? {
+                  accountKey: null,
+                  observedAt: 100,
+                  usage: {
+                    status: "error",
+                    plan: null,
+                    accountEmail: null,
+                    planLabel: null,
+                    message: "key command failed",
+                  },
+                }
+              : {
+                  accountKey: null,
+                  observedAt: 100,
+                  usage: {
+                    status: "ok",
+                    plan: null,
+                    accountEmail: null,
+                    planLabel: null,
+                    windows: [
+                      {
+                        id: "total",
+                        kind: "custom",
+                        label: "Total",
+                        usedPercent: 36,
+                        resetsAt: null,
+                        model: null,
+                        cost: { usedUsdCents: 1800, limitUsdCents: 5000 },
+                      },
+                    ],
+                  },
+                },
+      },
+    },
+  });
+  try {
+    plugin(bb);
+    const request = {
+      force: true,
+      machineIds: null,
+      providerIds: ["acp-keys"],
+      maxAgeMs: 0,
+    };
+    await harness.behavior.callRpc("getUsage", request);
+    failing = true;
+    expect(await harness.behavior.callRpc("getUsage", request)).toMatchObject({
+      machines: [
+        {
+          id: "source:keys",
+          providers: [
+            {
+              failure: "key command failed",
+              observedAt: 100,
+              usage: { status: "ok", windows: [{ usedPercent: 36 }] },
+            },
+          ],
+        },
+      ],
+    });
+  } finally {
+    await harness.lifecycle.dispose();
+  }
+});
+
+it("names providers that are installed only on a remote host", async () => {
+  const list = vi.fn(async (query?: { hostId?: string }) =>
+    query?.hostId === "m4"
+      ? [
+          {
+            id: "acp-opencode-go",
+            displayName: "OpenCode Go",
+            logoUrl: "/go.svg",
+          },
+        ]
+      : [{ id: "codex", displayName: "Codex", logoUrl: "/codex.svg" }],
+  );
+  const host = createFakePluginHost({
+    pluginId: "provider-usage",
+    sdk: {
+      system: { config: async () => ({ primaryHostId: "pc" }) },
+      hosts: {
+        list: async () => [
+          makeHostResponse({ id: "pc", name: "PC", status: "connected" }),
+          makeHostResponse({ id: "m4", name: "M4", status: "connected" }),
+        ],
+      },
+      providers: { list },
+      plugins: {
+        experimental_discoverRpc: async () => [
+          { pluginId: "acp", displayName: "ACP", method: usageListMethod },
+        ],
+        callRpc: async ({ method }: { method: string }) =>
+          method === usageListMethod
+            ? {
+                resources: [
+                  {
+                    id: "go",
+                    providerId: "acp-opencode-go",
+                    label: "OpenCode Go",
+                    scope: { kind: "host", hostId: "m4", hostName: "M4" },
+                  },
+                ],
+              }
+            : {
+                observedAt: 1,
+                usage: {
+                  status: "ok",
+                  accountEmail: null,
+                  planLabel: null,
+                  windows: [],
+                },
+              },
+      },
+    },
+  });
+  plugin(host.bb);
+  const snapshot = await host.harness.behavior.callRpc("getUsage", {
+    force: false,
+    machineIds: null,
+    providerIds: ["acp-opencode-go"],
+    maxAgeMs: 60_000,
+  });
+  expect(snapshot).toMatchObject({
+    machines: [
+      { id: "pc", providers: [] },
+      {
+        id: "m4",
+        providers: [
+          {
+            providerId: "acp-opencode-go",
+            displayName: "OpenCode Go",
+            logoUrl: "/go.svg",
+          },
+        ],
+      },
+    ],
+  });
+  expect(list.mock.calls.map(([query]) => query?.hostId ?? null)).toEqual([
+    null,
+    "m4",
+  ]);
+  await host.harness.lifecycle.dispose();
+});
+
+it("turns a failed refresh after an empty first reading into an error account", async () => {
+  let fail = false;
+  const host = createFakePluginHost({
+    pluginId: "provider-usage",
+    sdk: {
+      system: { config: async () => ({ primaryHostId: null }) },
+      hosts: { list: async () => [] },
+      providers: {
+        list: async () => [
+          { id: "claude-code", displayName: "Claude", logoUrl: null },
+        ],
+      },
+      plugins: {
+        experimental_discoverRpc: async () => [
+          {
+            pluginId: "pool",
+            displayName: "Account Pooler",
+            method: usageListMethod,
+          },
+        ],
+        callRpc: async ({ method }: { method: string }) =>
+          method === usageListMethod
+            ? {
+                label: "Account Pooler",
+                resources: [
+                  {
+                    id: "n",
+                    accountKey: "anthropic:account:n",
+                    providerId: "claude-code",
+                    label: "n@example.com",
+                    scope: { kind: "shared" },
+                  },
+                ],
+              }
+            : {
+                accountKey: "anthropic:account:n",
+                observedAt: null,
+                usage: fail
+                  ? {
+                      status: "error",
+                      plan: null,
+                      accountEmail: "n@example.com",
+                      planLabel: null,
+                      message:
+                        "Usage could not be collected for this account. Try refreshing usage.",
+                    }
+                  : {
+                      status: "ok",
+                      plan: null,
+                      accountEmail: "n@example.com",
+                      planLabel: null,
+                      windows: [],
+                    },
+              },
+      },
+    },
+  });
+  plugin(host.bb);
+  const read = (force: boolean) =>
+    host.harness.behavior.callRpc("getUsage", {
+      force,
+      machineIds: null,
+      providerIds: ["claude-code"],
+      maxAgeMs: 0,
+    }) as Promise<UsageSnapshot>;
+  const first = groupUsage(await read(false), Date.now());
+  expect(first.sections[0]!.accounts[0]!.state).toBe("new");
+  fail = true;
+  const second = await read(true);
+  expect(second.machines[0]!.providers[0]).toMatchObject({
+    usage: { status: "ok", windows: [] },
+    observedAt: null,
+    failure:
+      "Usage could not be collected for this account. Try refreshing usage.",
+  });
+  const grouped = groupUsage(second, Date.now());
+  const section = grouped.sections[0]!;
+  if (section.kind !== "quota") throw new Error("quota expected");
+  expect(section.accounts[0]!.state).toBe("error");
+  expect(section.counts).toMatchObject({ new: 0, error: 1 });
+  await host.harness.lifecycle.dispose();
 });
