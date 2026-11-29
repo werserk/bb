@@ -21,6 +21,7 @@ import {
   getEnvironment,
   getHost,
   getLatestSessionForHost,
+  getLatestStoredThreadEventOfTypes,
   getLatestThreadSequence,
   getThread,
   hasStoredProviderTurnCompletedSince,
@@ -46,11 +47,13 @@ import {
   STEER_UNCONFIRMED_ERROR_CODE,
   TURN_START_UNCONFIRMED_ERROR_CODE,
 } from "@bb/host-daemon-contract";
-import type {
-  ProvisioningTranscriptEntry,
-  SystemThreadInterruptedInitiator,
-  Thread,
-  ThreadStatus,
+import {
+  systemThreadInterruptedEventDataSchema,
+  threadScope,
+  type ProvisioningTranscriptEntry,
+  type SystemThreadInterruptedInitiator,
+  type Thread,
+  type ThreadStatus,
 } from "@bb/domain";
 import type { ThreadReleaseIdleResult } from "@bb/server-contract";
 import type {
@@ -69,6 +72,7 @@ import {
   type HostDaemonCommandForType,
 } from "../../internal/command-result-side-effects.js";
 import {
+  appendThreadEventInTransaction,
   appendThreadProvisioningEventInTransaction,
   requireDispatchableProviderThreadId,
 } from "./thread-events.js";
@@ -865,6 +869,39 @@ interface PreStartStopResult {
   outcomes: ThreadLifecycleOutcome[];
 }
 
+function claimBbStopForOwnerInTransaction(
+  deps: CommandResultSettlementDeps,
+  threadId: string,
+): boolean {
+  const thread = getThread(deps.db, threadId);
+  if (thread === null || thread.status !== "stopping") {
+    return false;
+  }
+  const latest = getLatestStoredThreadEventOfTypes(deps.db, {
+    threadId,
+    types: ["system/thread/interrupted"],
+    afterSequence: 0,
+  });
+  if (
+    latest === null ||
+    systemThreadInterruptedEventDataSchema.parse(JSON.parse(latest.data))
+      .initiator !== "bb"
+  ) {
+    return false;
+  }
+  appendThreadEventInTransaction(deps.db, {
+    threadId,
+    type: "system/thread/interrupted",
+    scope: threadScope(),
+    data: { reason: "manual-stop" },
+  });
+  deps.hub.notifyThread(threadId, ["events-appended"], {
+    timelineSequence: getLatestThreadSequence(deps.db, { threadId }),
+    eventTypes: ["system/thread/interrupted"],
+  });
+  return true;
+}
+
 function requestThreadStopInTransaction(
   deps: CommandResultSettlementDeps,
   threadId: string,
@@ -876,6 +913,9 @@ function requestThreadStopInTransaction(
     reason: "manual-stop",
     now: Date.now(),
   });
+  if (initiator === undefined) {
+    claimBbStopForOwnerInTransaction(deps, threadId);
+  }
   const thread = requested.thread;
   if (requested.stopRoute !== "pre-start" || thread === null) {
     return {
@@ -1053,7 +1093,10 @@ type ThreadStopInitiator = SystemThreadInterruptedInitiator;
 
 const threadStopRequestDeduper = new Map<
   string,
-  Promise<ThreadStopFailure | null>
+  {
+    initiator: ThreadStopInitiator | undefined;
+    promise: Promise<ThreadStopFailure | null>;
+  }
 >();
 
 export async function stopThreadForCurrentState(
@@ -1065,15 +1108,33 @@ export async function stopThreadForCurrentState(
   await revokeThreadDesktopBrowserControl(deps, thread.id);
   let pending = threadStopRequestDeduper.get(thread.id);
   if (pending === undefined) {
-    pending = stopThreadUntilSettled(
-      deps,
-      thread.id,
-      environment,
-      options?.initiator,
-    ).finally(() => threadStopRequestDeduper.delete(thread.id));
+    const initiator = options?.initiator;
+    pending = {
+      initiator,
+      promise: stopThreadUntilSettled(
+        deps,
+        thread.id,
+        environment,
+        initiator,
+      ).finally(() => threadStopRequestDeduper.delete(thread.id)),
+    };
     threadStopRequestDeduper.set(thread.id, pending);
+  } else if (
+    pending.initiator !== undefined &&
+    options?.initiator === undefined
+  ) {
+    const notifications = new NotificationBuffer();
+    deps.db.transaction(
+      (tx) =>
+        claimBbStopForOwnerInTransaction(
+          { ...deps, db: tx, hub: notifications },
+          thread.id,
+        ),
+      { behavior: "immediate" },
+    );
+    notifications.flushInto(deps.hub);
   }
-  const failure = await pending;
+  const failure = await pending.promise;
   if (failure === null) {
     return;
   }

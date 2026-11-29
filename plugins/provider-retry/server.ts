@@ -127,8 +127,6 @@ export default async function plugin(bb: BbPluginApi) {
       });
     } catch (error) {
       if (!isStoppedBeforeTurn(error)) throw error;
-      // Not a failure: the owner stopped the thread before bb started this
-      // turn. Record it so the previous failure's decision does not linger.
       await recordDecision({ kind: "decline", reason: "stopped-before-turn" });
       bb.log.info(
         `Automatic retry skipped for ${event.threadId}: stopped-before-turn.`,
