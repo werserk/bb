@@ -55,6 +55,11 @@ export type RoutedThread = z.infer<typeof routedThreadSchema> & {
   threadId: string;
 };
 
+export interface AccountStage {
+  before(account: Account): Promise<void>;
+  undo(account: Account): Promise<void>;
+}
+
 export class AccountStore {
   private mutationLock: Promise<void> | null = null;
 
@@ -81,6 +86,7 @@ export class AccountStore {
   async add(
     input: Omit<Account, "id" | "createdAt" | "lastUsedAt" | "lastUsedHostId">,
     secret: AccountSecret,
+    stage?: AccountStage,
   ): Promise<Account> {
     return this.serialized(async () => {
       const account = accountSchema.parse({
@@ -91,11 +97,17 @@ export class AccountStore {
         lastUsedHostId: null,
       });
       await this.writeSecret(account.id, secret);
+      let staged = false;
       try {
+        if (stage !== undefined) {
+          staged = true;
+          await stage.before(account);
+        }
         const accounts = await this.list();
         accounts.push(account);
         await this.kv.set(ACCOUNTS_KEY, accounts);
       } catch (error) {
+        if (staged) await stage?.undo(account).catch(() => undefined);
         await fs.rm(this.accountSecretPath(account.id), { force: true });
         throw error;
       }

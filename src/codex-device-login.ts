@@ -7,6 +7,12 @@ import {
   codexAccessTokenExpiresAt,
 } from "./credentials.js";
 import type { AccountSummary } from "./contracts.js";
+import {
+  EgressError,
+  loginEgress,
+  startLoginLane,
+  type LoginEgress,
+} from "./egress.js";
 
 const LOGIN_SESSION_TTL_MS = 10 * 60 * 1_000;
 const DEVICE_CALLBACK_PATH = "/deviceauth/callback";
@@ -79,6 +85,7 @@ interface DeviceLoginSession {
   expiresAt: number;
   nextPollAt: number;
   polling: boolean;
+  egressProxy: string | null;
 }
 
 export interface CodexDeviceAccount {
@@ -93,9 +100,13 @@ export interface CodexDeviceAccount {
 
 export interface CodexDeviceLoginOptions {
   fetch?: typeof fetch;
+  egress?: LoginEgress;
   now?: () => number;
   authBaseUrl?: string;
-  addAccount: (authenticated: CodexDeviceAccount) => Promise<AccountSummary>;
+  addAccount: (
+    authenticated: CodexDeviceAccount,
+    egressProxy: string | null,
+  ) => Promise<AccountSummary>;
 }
 
 export interface CodexDeviceLoginStart {
@@ -161,12 +172,12 @@ export class CodexDeviceLogin {
     string,
     ReturnType<typeof setTimeout>
   >();
-  private readonly fetch: typeof fetch;
+  private readonly egress: LoginEgress;
   private readonly now: () => number;
   private readonly authBaseUrl: string;
 
   constructor(private readonly options: CodexDeviceLoginOptions) {
-    this.fetch = options.fetch ?? fetch;
+    this.egress = loginEgress(options.egress, options.fetch ?? fetch);
     this.now = options.now ?? Date.now;
     this.authBaseUrl = (options.authBaseUrl ?? CODEX_AUTH_BASE_URL).replace(
       /\/$/u,
@@ -174,12 +185,15 @@ export class CodexDeviceLogin {
     );
   }
 
-  async start(): Promise<CodexDeviceLoginStart> {
+  async start(
+    input?: { egressProxy?: string | null } | null,
+  ): Promise<CodexDeviceLoginStart> {
+    const egressProxy = startLoginLane(this.egress, input?.egressProxy);
     const pruneBefore = this.now();
     for (const [sessionId, session] of this.sessions) {
       if (pruneBefore >= session.expiresAt) this.deleteSession(sessionId);
     }
-    const response = await this.fetch(
+    const response = await this.egress.fetchVia(egressProxy)(
       `${this.authBaseUrl}/api/accounts/deviceauth/usercode`,
       {
         method: "POST",
@@ -211,6 +225,7 @@ export class CodexDeviceLogin {
       expiresAt: expiresAt(parsed.data, now),
       nextPollAt: now + intervalMs,
       polling: false,
+      egressProxy,
     };
     this.sessions.set(session.sessionId, session);
     this.scheduleExpiry(session);
@@ -242,7 +257,7 @@ export class CodexDeviceLogin {
     session.polling = true;
     session.nextPollAt = now + session.intervalMs;
     try {
-      const response = await this.fetch(
+      const response = await this.egress.fetchVia(session.egressProxy)(
         `${this.authBaseUrl}/api/accounts/deviceauth/token`,
         {
           method: "POST",
@@ -313,8 +328,12 @@ export class CodexDeviceLogin {
         };
       }
       this.deleteSession(session.sessionId);
-      return await this.exchange(parsed.data);
-    } catch {
+      return await this.exchange(parsed.data, session.egressProxy);
+    } catch (error) {
+      if (error instanceof EgressError) {
+        this.deleteSession(session.sessionId);
+        return { status: "error", message: `${error.message} Start again.` };
+      }
       if (this.now() < session.expiresAt) return { status: "pending" };
       this.deleteSession(session.sessionId);
       return { status: "error", message: "Code expired, start again." };
@@ -357,8 +376,11 @@ export class CodexDeviceLogin {
 
   private async exchange(
     authorized: z.infer<typeof deviceTokenResponseSchema>,
+    egressProxy: string | null,
   ): Promise<CodexDeviceLoginPoll> {
-    const response = await this.fetch(`${this.authBaseUrl}/oauth/token`, {
+    const response = await this.egress.fetchVia(egressProxy)(
+      `${this.authBaseUrl}/oauth/token`,
+      {
       method: "POST",
       headers: {
         accept: "application/json",
@@ -371,7 +393,8 @@ export class CodexDeviceLogin {
         client_id: CODEX_OAUTH_CLIENT_ID,
         code_verifier: authorized.code_verifier,
       }).toString(),
-    });
+      },
+    );
     if (!response.ok) {
       await response.body?.cancel();
       return {
@@ -398,7 +421,7 @@ export class CodexDeviceLogin {
         refreshToken: parsed.data.refresh_token,
         idToken: parsed.data.id_token,
         expiresAt: codexAccessTokenExpiresAt(parsed.data.access_token),
-      });
+      }, egressProxy);
       return { status: "complete", account };
     } catch (error) {
       return {

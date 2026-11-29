@@ -16,6 +16,19 @@ and checks per-thread passes, audit-log.ts keeps the append-only audit,
 thread-policy.ts stores each thread's account policy and thread-account.ts
 serves it as the public `thread-account.v1` contract and `bb pool thread`
 (docs/THREAD_ACCOUNT_V1.md).
+egress.ts owns per-account egress lanes: `EgressStore` keeps each lane under
+`egress-lane:<account-id>` and the mode under `egress-mode` (never in the
+account records or the strict config), and `createEgressTransport` gives the
+hub `fetchFor(account)`, which reads the lane at each call and sends through one
+cached undici `ProxyAgent` per lane URL (destroyed on dispose), the machine's
+own transport when the account has no lane and the mode is `optional`, or a
+rejecting fetch otherwise. The hub has no generic fetch: per-account calls use
+`fetchFor`, parent calls `parentFetch`. Logins use `fetchVia(lane)` with the lane
+carried from start to complete. Under `required`, server.ts `canServe` is
+`isRoutingEnabled` alone, so the env hook, provider health and `/availability`
+keep routing to the pool and failures stay pool errors. egress-contract.ts holds the lane URL rule and
+schemas, egress-cli.ts and egress-rpc.ts the commands; contract and rules in
+../PLUGIN_OVERVIEW.md (Per-account egress).
 GET /models selects Claude and maps to upstream /v1/models. GET /v1/models
 selects Codex. Parent forwarding retains the public alias; only the final adapter
 maps it. Queries and upstream errors are preserved. The adapter supplies the

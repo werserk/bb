@@ -46,6 +46,14 @@ import {
   createProjectPriorityCommands,
   type ProjectPriority,
 } from "./project-priority.js";
+import {
+  EGRESS_OPTION,
+  createEgressCommands,
+  egressWarnings,
+  formatEgress,
+  parseEgressMode,
+} from "./egress-cli.js";
+import type { EgressStatus } from "./egress-contract.js";
 
 const DESCRIPTION = [
   "Accounts run sequentially by priority, then order added. The current fallback stays active until unavailable.",
@@ -141,6 +149,7 @@ function formatAccounts(accounts: readonly AccountSummary[]): string {
       "Windows",
       "Extra usage",
       ...families.map(familyLabel),
+      "Egress",
       "Status",
     ].join("\t"),
     ...accounts.map((account) =>
@@ -161,6 +170,7 @@ function formatAccounts(accounts: readonly AccountSummary[]): string {
         ...families.map((family) =>
           formatFamilyQuota(account.familyWeekly[family]),
         ),
+        account.egressProxy ?? "-",
         account.status,
       ].join("\t"),
     ),
@@ -203,14 +213,22 @@ function formatStatus(status: PoolStatusReport): string {
           "Per thread: bb pool thread show <thread-id>",
         ]),
     "",
+    formatEgress(status.egress, status.accounts),
+    "",
     formatAccounts(status.accounts),
   ].join("\n");
 }
 
-function formatConfig(config: AccountPoolConfig): string {
+function formatConfig(
+  config: AccountPoolConfig,
+  egress: EgressStatus,
+  accounts: readonly AccountSummary[],
+): string {
   return [
     `switchThreshold: ${config.switchThreshold}`,
     `parentMode: ${config.parentMode}`,
+    `egress: ${egress.mode}`,
+    ...egressWarnings(egress, accounts),
   ].join("\n");
 }
 
@@ -245,7 +263,7 @@ function parseConfigUpdate(
     return accountPoolConfigSetInputSchema.parse({ parentMode: value });
   }
   throw new PluginCliError(
-    "Config key must be switchThreshold or parentMode.",
+    "Config key must be switchThreshold, parentMode or egress.",
     { code: "invalid_value" },
   );
 }
@@ -293,6 +311,7 @@ export function registerPoolCli(
         ...createPassCommands(passes),
         ...createAuditCommands(audit, now),
         ...(threads === null ? {} : createThreadAccountCommands(threads)),
+        ...createEgressCommands(operations),
         ping: cliCommand({
           summary:
             "Send one tiny Haiku request through exactly one local Claude account",
@@ -364,6 +383,7 @@ export function registerPoolCli(
               description:
                 "Failover position; lower numbers run first, ties keep the order added",
             },
+            egress: EGRESS_OPTION,
             json: JSON_OPTION,
           },
           constraints: [
@@ -374,9 +394,10 @@ export function registerPoolCli(
           run: (input) =>
             attempt(async () => {
               const provider = input.options.provider;
+              const egressProxy = input.options.egress ?? null;
               if (input.options.login) {
                 if (provider === "codex") {
-                  const started = await codexLogin.start();
+                  const started = await codexLogin.start({ egressProxy });
                   return {
                     exitCode: 0,
                     stdout: input.options.json
@@ -393,7 +414,7 @@ export function registerPoolCli(
                         ].join("\n")}\n`,
                   };
                 }
-                const started = login.start();
+                const started = login.start({ egressProxy });
                 return {
                   exitCode: 0,
                   stdout: input.options.json
@@ -414,6 +435,7 @@ export function registerPoolCli(
                 source: { kind: "api-key", apiKey: input.options["api-key"] },
                 label: input.options.label ?? null,
                 priority: input.options.priority,
+                egressProxy,
               });
               const account = await operations.add(parsed);
               return {
@@ -517,12 +539,12 @@ export function registerPoolCli(
           options: { json: JSON_OPTION },
           run: (input) =>
             attempt(async () => {
-              const accounts = await operations.list();
+              const { accounts, egress } = await operations.status();
               return {
                 exitCode: 0,
                 stdout: input.options.json
-                  ? json({ accounts })
-                  : `${formatAccounts(accounts)}\n`,
+                  ? json({ accounts, egress })
+                  : `${[formatAccounts(accounts), ...egressWarnings(egress, accounts)].join("\n")}\n`,
               };
             }),
         }),
@@ -766,11 +788,12 @@ export function registerPoolCli(
           run: (input) =>
             attempt(async () => {
               const current = config.get();
+              const { accounts, egress } = await operations.status();
               return {
                 exitCode: 0,
                 stdout: input.options.json
-                  ? json({ ok: true, config: current })
-                  : `${formatConfig(current)}\n`,
+                  ? json({ ok: true, config: current, egress })
+                  : `${formatConfig(current, egress, accounts)}\n`,
               };
             }),
         }),
@@ -780,30 +803,38 @@ export function registerPoolCli(
             {
               name: "key",
               description:
-                "switchThreshold or parentMode",
+                "switchThreshold, parentMode or egress",
               required: true,
             },
             {
               name: "value",
               description:
-                "A number above 0 and at most 1 for switchThreshold, proxy or isolate for parentMode",
+                "A number above 0 and at most 1 for switchThreshold, proxy or isolate for parentMode, required or optional for egress (required: an account without an egress lane is never used or contacted)",
               required: true,
             },
           ],
           options: { json: JSON_OPTION },
           run: (input) =>
             attempt(async () => {
-              const next = await config.set(
-                parseConfigUpdate(
-                  input.positionals.key,
-                  input.positionals.value,
-                ),
-              );
+              if (input.positionals.key === "egress")
+                await operations.setEgressMode(
+                  parseEgressMode(input.positionals.value),
+                );
+              const next =
+                input.positionals.key === "egress"
+                  ? config.get()
+                  : await config.set(
+                      parseConfigUpdate(
+                        input.positionals.key,
+                        input.positionals.value,
+                      ),
+                    );
+              const { accounts, egress } = await operations.status();
               return {
                 exitCode: 0,
                 stdout: input.options.json
-                  ? json({ ok: true, config: next })
-                  : `${formatConfig(next)}\n`,
+                  ? json({ ok: true, config: next, egress })
+                  : `${formatConfig(next, egress, accounts)}\n`,
               };
             }),
         }),

@@ -32,12 +32,15 @@ import type { PoolOperations } from "./operations.js";
 import type { ClaudeOAuthLogin } from "./oauth-login.js";
 import type { CodexDeviceLogin } from "./codex-device-login.js";
 import { projectPriorityRpcContract } from "./project-priority.js";
+import { egressRpcContract } from "./egress-rpc.js";
+import { loginStartInputSchema } from "./egress-contract.js";
 
 export const accountPoolRpcContract = defineRpcContract({
   ...projectPriorityRpcContract,
   ...hostRoleRpcContract,
   ...passRpcContract,
   ...auditRpcContract,
+  ...egressRpcContract,
   "account.ping": {
     input: accountPingInputSchema,
     output: accountPingResultSchema,
@@ -89,7 +92,7 @@ export const accountPoolRpcContract = defineRpcContract({
     output: accountPoolConfigSchema,
   },
   "login.start": {
-    input: z.null(),
+    input: loginStartInputSchema,
     output: loginStartSchema,
   },
   "login.complete": {
@@ -97,7 +100,7 @@ export const accountPoolRpcContract = defineRpcContract({
     output: accountSchema,
   },
   "codexLogin.start": {
-    input: z.null(),
+    input: loginStartInputSchema,
     output: codexLoginStartSchema,
   },
   "codexLogin.poll": {
@@ -135,12 +138,14 @@ export function createRpcHandlers(
   hostRoleHandlers: PluginRpcHandlers<typeof hostRoleRpcContract>,
   passHandlers: PluginRpcHandlers<typeof passRpcContract>,
   auditHandlers: PluginRpcHandlers<typeof auditRpcContract>,
+  egressHandlers: PluginRpcHandlers<typeof egressRpcContract>,
 ): PluginRpcHandlers<typeof accountPoolRpcContract> {
   return {
     ...projectPriorityHandlers,
     ...hostRoleHandlers,
     ...passHandlers,
     ...auditHandlers,
+    ...egressHandlers,
     "account.ping": ({ id, diagnostic }) => operations.ping(id, diagnostic),
     "account.add": (input) => operations.add(input),
     "account.list": () => operations.list(),
@@ -169,9 +174,9 @@ export function createRpcHandlers(
     },
     "config.get": () => config.get(),
     "config.set": (input) => config.set(input),
-    "login.start": () => login.start(),
+    "login.start": (input) => login.start(input),
     "login.complete": (input) => login.complete(input),
-    "codexLogin.start": () => codexLogin.start(),
+    "codexLogin.start": (input) => codexLogin.start(input),
     "codexLogin.poll": (input) => codexLogin.poll(input),
     "codexLogin.cancel": (input) => ({
       cancelled: codexLogin.cancel(input),

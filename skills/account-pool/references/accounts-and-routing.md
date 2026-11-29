@@ -16,10 +16,11 @@ bb pool account disable <id>
 bb pool account priority <id> <n>
 bb pool account reorder <claude|codex> <id>...
 bb pool account refresh <id>
+bb pool account egress <id> <http://host:port|none>
 bb pool status [--json]
 bb pool routing <claude|codex> [--off]
 bb pool config
-bb pool config set <switchThreshold|parentMode> <value>
+bb pool config set <switchThreshold|parentMode|egress> <value>
 bb pool parent [proxy|isolate]
 bb pool token rotate --machine <id-or-name>
 bb pool bypass <thread-id> [--off]
@@ -146,6 +147,45 @@ one provider. Include disabled accounts too. Reordering changes the next failove
 sequence without moving the current account. `bb pool account priority <id> <n>`
 sets an individual priority; the same operations are available through the
 `account.reorder` and `account.setPriority` plugin RPCs.
+
+## Per-account egress
+
+An egress lane is one account's HTTP proxy, `http://host:port` only (no
+credentials, path or query), for example `http://127.0.0.1:18101` to
+`http://127.0.0.1:18104`. Every request made for that account goes only
+through its lane: inference, ping, OAuth refresh, usage and profile reads, and
+its login's token exchange and profile read. A lane that is down fails the
+request; there is no direct or proxy-environment fallback. Parent-pool requests
+are not per-account and keep the machine's own connection.
+
+```sh
+bb pool account egress <id> http://127.0.0.1:18101   # set; the next request uses it
+bb pool account egress <id> none                     # clear
+bb pool account add --provider claude --login --egress http://127.0.0.1:18102
+bb pool account add --provider codex --login --egress http://127.0.0.1:18103
+printf '%s\n' "$ANTHROPIC_API_KEY" | bb pool account add --provider claude --api-key-stdin --egress http://127.0.0.1:18104
+bb pool config set egress required   # or optional (the default)
+```
+
+`--egress` stores the lane before the account is enabled, so its first usage
+read already uses the lane; a login carries its lane from start to finish.
+Under `required`, an account without a lane is never contacted: it is not
+selected, polled, pinged or marked in error, and a login or add without
+`--egress` is refused. Such an account, and one whose stored lane is
+unreadable (refused in either mode), shows the status `no-egress-lane`.
+Routing is strict under `required`: a provider whose routing is on stays routed
+to the pool even when the pool cannot serve it (no laned account, no account at
+all, or a parent pool that is down), so threads never fall back to the
+machine's own login. Requests then fail with HTTP 503 "no account with a
+working egress lane" ("no enabled account" when there is none) or HTTP 502 for an unreachable lane or parent, and retry
+availability reports `no-enabled-account`. Turn a provider off with
+`bb pool routing <claude|codex> --off` to let its threads use their own login. `account list`, `status` and `config` show each lane and
+the mode (`--json`: `egressProxy` per account, `egress.mode`,
+`egress.sharedLanes`) and warn when accounts share a lane. The Claude sign-in
+page and the Codex device page open in the owner's browser and see its IP, not
+the lane's. Lanes and the mode live under their own storage keys; removing an
+account removes its lane. Rollback: `bb pool config set egress optional`, then
+reinstall the previous build.
 
 ## Nested bb servers
 

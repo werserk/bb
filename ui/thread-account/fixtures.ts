@@ -116,6 +116,7 @@ export function summary(patch: Partial<AccountSummary> & { id: string; label: st
     heldUntil: null,
     error: null,
     inFlight: 0,
+    egressProxy: null,
     status: "ready",
     ...patch,
   };

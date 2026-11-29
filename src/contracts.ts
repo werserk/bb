@@ -1,4 +1,9 @@
 import { z } from "zod";
+import {
+  DEFAULT_EGRESS_STATUS,
+  egressProxySchema,
+  egressStatusSchema,
+} from "./egress-contract.js";
 
 export const DEFAULT_ACCOUNT_POOL_CONFIG = {
   switchThreshold: 0.98,
@@ -249,6 +254,7 @@ export const accountSummarySchema = accountSchema.extend({
   lastUsedHostName: z.string().min(1).nullable(),
   ...quotaFieldsShape,
   inFlight: z.number().int().nonnegative(),
+  egressProxy: z.string().nullable().default(null),
   status: z.enum([
     "ready",
     "held",
@@ -256,6 +262,7 @@ export const accountSummarySchema = accountSchema.extend({
     "error",
     "access-blocked",
     "verification-required",
+    "no-egress-lane",
   ]),
 });
 
@@ -301,6 +308,7 @@ export const statusSchema = z
       })
       .strict()
       .nullable(),
+    egress: egressStatusSchema.default(DEFAULT_EGRESS_STATUS),
   })
   .strict();
 
@@ -344,6 +352,7 @@ export const accountAddInputSchema = z
       .strict(),
     label: z.string().min(1).nullable(),
     priority: z.number().int(),
+    egressProxy: egressProxySchema.nullable().default(null),
   })
   .strict();
 

@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { Account } from "./contracts.js";
+import { loginEgress, startLoginLane, type LoginEgress } from "./egress.js";
 
 const OAUTH_AUTHORIZE_URL = "https://claude.ai/oauth/authorize";
 const OAUTH_TOKEN_URL = "https://platform.claude.com/v1/oauth/token";
@@ -49,6 +50,7 @@ interface LoginSession {
   codeVerifier: string;
   state: string;
   createdAt: number;
+  egressProxy: string | null;
 }
 
 export interface ClaudeOAuthAccount {
@@ -64,11 +66,15 @@ export interface ClaudeOAuthAccount {
 
 export interface ClaudeOAuthLoginOptions {
   fetch?: typeof fetch;
+  egress?: LoginEgress;
   now?: () => number;
   authorizeUrl?: string;
   tokenUrl?: string;
   profileUrl?: string;
-  addAccount: (authenticated: ClaudeOAuthAccount) => Promise<Account>;
+  addAccount: (
+    authenticated: ClaudeOAuthAccount,
+    egressProxy: string | null,
+  ) => Promise<Account>;
 }
 
 export interface OAuthLoginStart {
@@ -120,21 +126,22 @@ export function parseManualCode(
 
 export class ClaudeOAuthLogin {
   private session: LoginSession | null = null;
-  private readonly fetch: typeof fetch;
+  private readonly egress: LoginEgress;
   private readonly now: () => number;
   private readonly authorizeUrl: string;
   private readonly tokenUrl: string;
   private readonly profileUrl: string;
 
   constructor(private readonly options: ClaudeOAuthLoginOptions) {
-    this.fetch = options.fetch ?? fetch;
+    this.egress = loginEgress(options.egress, options.fetch ?? fetch);
     this.now = options.now ?? Date.now;
     this.authorizeUrl = options.authorizeUrl ?? OAUTH_AUTHORIZE_URL;
     this.tokenUrl = options.tokenUrl ?? OAUTH_TOKEN_URL;
     this.profileUrl = options.profileUrl ?? OAUTH_PROFILE_URL;
   }
 
-  start(): OAuthLoginStart {
+  start(input?: { egressProxy?: string | null } | null): OAuthLoginStart {
+    const egressProxy = startLoginLane(this.egress, input?.egressProxy);
     const codeVerifier = randomBytes(32).toString("base64url");
     const codeChallenge = createHash("sha256")
       .update(codeVerifier)
@@ -146,6 +153,7 @@ export class ClaudeOAuthLogin {
       codeVerifier,
       state,
       createdAt: this.now(),
+      egressProxy,
     };
     const authorizeUrl = new URL(this.authorizeUrl);
     authorizeUrl.searchParams.set("code", "true");
@@ -169,7 +177,8 @@ export class ClaudeOAuthLogin {
       throw new Error("Code expired, start again.");
     }
     const parsed = parseManualCode(input.pasted, session.state);
-    const tokenResponse = await this.fetch(this.tokenUrl, {
+    const laneFetch = this.egress.fetchVia(session.egressProxy);
+    const tokenResponse = await laneFetch(this.tokenUrl, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
@@ -195,7 +204,7 @@ export class ClaudeOAuthLogin {
       );
     }
     const tokens = parsedTokens.data;
-    const profileResponse = await this.fetch(this.profileUrl, {
+    const profileResponse = await laneFetch(this.profileUrl, {
       headers: {
         authorization: `Bearer ${tokens.access_token}`,
         "anthropic-beta": OAUTH_BETA,
@@ -239,6 +248,6 @@ export class ClaudeOAuthLogin {
       accessToken: tokens.access_token,
       refreshToken: tokens.refresh_token,
       expiresAt: this.now() + tokens.expires_in * 1_000,
-    });
+    }, session.egressProxy);
   }
 }
