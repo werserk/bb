@@ -57,7 +57,7 @@ describe("tile tooltip copy", () => {
       tileTip(tile(sourceErrorSnapshot, "sub2api-mwapi"), STORY_NOW),
     ).toEqual([
       "MWAPI",
-      "Usage unavailable",
+      "Budget unavailable",
       "key command failed.",
       "Fix it in the source plugin’s settings.",
     ]);

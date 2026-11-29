@@ -428,7 +428,7 @@ it("shows a failing entry's own problem tile without the last-update notice", as
               providers: [
                 entry("go", "acp-opencode-go", "OpenCode Go", null, {
                   scope: "host",
-                  failure: "Go usage API returned 500.",
+                  failure: "Go usage API returned HTTP 500.",
                 }),
               ],
               error: "Some usage could not be refreshed.",
@@ -454,7 +454,7 @@ it("shows a failing entry's own problem tile without the last-update notice", as
     slot.container
       .querySelector('[data-usage-tile="problem"]')
       ?.getAttribute("aria-label"),
-  ).toContain("Go usage API returned 500");
+  ).toContain("Go usage API returned HTTP 500");
   expect(slot.queryByText("Couldn’t refresh. Showing last update.")).toBeNull();
   await mounted.lifecycle.dispose();
 });
@@ -497,6 +497,7 @@ it.each([
     signInHint: "Sign in to this account in the source plugin’s settings.",
     expiredHint: "Sign in again in the source plugin’s settings.",
     usage,
+    accountKey: "openai:chatgpt:review",
     observedAt: state === "not-observed" ? null : Date.now() - 60_000,
   };
   vi.stubGlobal(

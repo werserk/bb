@@ -85,7 +85,7 @@ export function tileTip(tile: UsageTile, now: number): TipLines {
   const { account } = tile;
   const lines: TipLines = [accountTitle(account)];
   if (tile.kind === "problem") {
-    lines.push("Usage unavailable");
+    lines.push(tile.keySource ? "Budget unavailable" : "Usage unavailable");
     lines.push(sentence(account.message ?? "The source reported an error"));
     lines.push(
       tile.signIn

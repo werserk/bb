@@ -292,7 +292,7 @@ export const sourceErrorSnapshot: UsageSnapshot = {
     keys([mwapiError]),
     host([
       account("m4-opencode-go", "acp-opencode-go", null, {
-        failure: "Go usage API returned 500.",
+        failure: "Go usage API returned HTTP 500.",
       }),
     ]),
     {
@@ -341,7 +341,7 @@ export const panelSnapshot: UsageSnapshot = {
         "claude-code",
         {
           status: "error",
-          message: "Access blocked (403)",
+          message: "Access blocked (HTTP 403)",
         },
         { accountLabel: "d@example.com" },
       ),

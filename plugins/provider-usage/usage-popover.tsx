@@ -206,6 +206,7 @@ function QuotaBody({
   const { big, small, account } = tile;
   const tone = ringTone(big.usedPercent, big.full);
   const until = formatUntil(big.resetsAt, now);
+  const back = tile.full ? formatUntil(tile.backAt, now) : null;
   return (
     <>
       <span className="flex h-[3.625rem] items-end justify-center gap-1">
@@ -247,15 +248,15 @@ function QuotaBody({
                   : TONE_TEXT[ringTone(small.usedPercent, small.full)],
               )}
             >
-              {Math.round(small.usedPercent)}%
+              {percentText(small, account.stale)}
             </span>
           </Ring>
         )}
       </span>
-      {big.full ? (
+      {tile.full ? (
         <BottomLine
           tone="crit"
-          text={until === null ? "full" : `back in ${until}`}
+          text={back === null ? "full" : `back in ${back}`}
         />
       ) : (
         <BottomLine

@@ -2,6 +2,7 @@ import type { UsageProvider, UsageWindowKind } from "./usage-schema.js";
 import {
   budgetWindow,
   inferredKind,
+  latestReset,
   type GroupedAccount,
   type GroupedWindow,
   type UsageSection,
@@ -29,6 +30,7 @@ export interface QuotaTile extends TileBase {
   small: GroupedWindow | null;
   pace: number | null;
   full: boolean;
+  backAt: string | null;
 }
 
 export interface BudgetTile extends TileBase {
@@ -43,6 +45,7 @@ export interface ProblemTile extends TileBase {
   kind: "problem";
   action: string;
   signIn: boolean;
+  keySource: boolean;
 }
 
 export interface EmptyTile extends TileBase {
@@ -100,15 +103,22 @@ function withCost(
   return window?.cost == null ? null : { ...window, cost: window.cost };
 }
 
-const HTTP_CODE = /\b([45]\d\d)\b/u;
+const HTTP_CODE =
+  /\b(?:HTTP(?:\/\d(?:\.\d)?)?|status(?:\s+code)?)[\s:=]+([45]\d\d)\b/iu;
 
-function problemAction(account: GroupedAccount, signIn: boolean): string {
+export function httpCode(message: string | null): string | null {
+  return HTTP_CODE.exec(message ?? "")?.[1] ?? null;
+}
+
+function problemAction(
+  account: GroupedAccount,
+  signIn: boolean,
+  keySource: boolean,
+): string {
   if (signIn) return "Sign in";
-  const code = HTTP_CODE.exec(account.message ?? "")?.[1];
-  if (code !== undefined) return `${code} · Fix`;
-  if (account.scope === "shared" && account.accountKey === null)
-    return "Key · Fix";
-  return "Fix";
+  const code = httpCode(account.message);
+  if (code !== null) return `${code} · Fix`;
+  return keySource ? "Key · Fix" : "Fix";
 }
 
 export function accountTile(
@@ -118,21 +128,27 @@ export function accountTile(
 ): UsageTile {
   const key = account.id;
   if (account.state === "error") {
+    const keySource = account.scope === "shared" && account.accountKey === null;
     const signIn =
-      account.status === "unauthenticated" || account.status === "expired";
+      !keySource &&
+      (account.status === "unauthenticated" || account.status === "expired");
     return {
       kind: "problem",
       key,
       provider,
       account,
-      action: problemAction(account, signIn),
+      action: problemAction(account, signIn, keySource),
       signIn,
+      keySource,
     };
   }
   if (account.state === "new")
     return { kind: "empty", key, provider, account, reason: "new" };
   const { big, small } = ringWindows(account);
-  if (big !== null)
+  if (big !== null) {
+    const full = [big, small].filter(
+      (window): window is GroupedWindow => window !== null && window.full,
+    );
     return {
       kind: "quota",
       key,
@@ -141,8 +157,10 @@ export function accountTile(
       big,
       small,
       pace: paceFraction(big, now),
-      full: big.full,
+      full: full.length > 0,
+      backAt: latestReset(full),
     };
+  }
   const budget = withCost(budgetWindow(account));
   if (budget === null)
     return { kind: "empty", key, provider, account, reason: "no-limits" };
@@ -150,13 +168,11 @@ export function accountTile(
     (budget.cost.usedUsdCents / budget.cost.limitUsdCents) * 100;
   const today =
     inferredKind(budget) === "daily"
-      ? null
+      ? budget
       : withCost(
           account.windows.find(
             (window) =>
-              window !== budgetWindow(account) &&
-              window.cost !== null &&
-              inferredKind(window) === "daily",
+              window.cost !== null && inferredKind(window) === "daily",
           ),
         );
   return {

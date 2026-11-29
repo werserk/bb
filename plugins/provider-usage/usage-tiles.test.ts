@@ -74,10 +74,28 @@ describe("paceFraction", () => {
     expect(paceFraction(grouped("weekly", 84), NOW)).toBeCloseTo(0.5);
   });
 
-  it("infers the length of a custom window labelled as a known one", () => {
+  it("keeps the pace for custom windows by label inference of 5h, 1d and 7d", () => {
+    expect(
+      paceFraction(grouped("custom", 4, { short: "5h" }), NOW),
+    ).toBeCloseTo(0.2);
+    expect(
+      paceFraction(grouped("custom", 6, { short: "1d" }), NOW),
+    ).toBeCloseTo(0.75);
     expect(
       paceFraction(grouped("custom", 84, { short: "7d" }), NOW),
     ).toBeCloseTo(0.5);
+    const labelled = only(
+      tilesOf([
+        entry(
+          "go",
+          "acp-go",
+          ok(null, [win("custom", 30, 84, { label: "Weekly limit" })]),
+        ),
+      ]),
+      "quota",
+    );
+    expect(labelled.big.kind).toBe("custom");
+    expect(labelled.pace).toBeCloseTo(0.5);
   });
 
   it("draws nothing for an unknown kind, a missing reset or a full window", () => {
@@ -185,6 +203,41 @@ describe("usageTiles", () => {
     expect(tile.big.usedPercent).toBe(20);
   });
 
+  it("marks the tile full when only the five-hour ring is full and returns when it resets", () => {
+    const tile = only(
+      tilesOf([
+        entry(
+          "a",
+          "claude-code",
+          ok("a@example.com", [
+            win("five-hour", 100, 2),
+            win("weekly", 40, 84),
+          ]),
+        ),
+      ]),
+      "quota",
+    );
+    expect(tile.full).toBe(true);
+    expect(tile.big.full).toBe(false);
+    expect(tile.small?.full).toBe(true);
+    expect(tile.backAt).toBe(tile.small?.resetsAt);
+    expect(tile.pace).toBeCloseTo(0.5);
+    const both = only(
+      tilesOf([
+        entry(
+          "a",
+          "claude-code",
+          ok("a@example.com", [
+            win("five-hour", 100, 2),
+            win("weekly", 100, 30),
+          ]),
+        ),
+      ]),
+      "quota",
+    );
+    expect(both.backAt).toBe(both.big.resetsAt);
+  });
+
   it("marks a full big window and gives no pace arc", () => {
     const tile = only(
       tilesOf([
@@ -200,6 +253,7 @@ describe("usageTiles", () => {
       "quota",
     );
     expect(tile.full).toBe(true);
+    expect(tile.backAt).toBe(tile.big.resetsAt);
     expect(tile.pace).toBeNull();
     expect(tile.small?.usedPercent).toBe(0);
   });
@@ -251,7 +305,35 @@ describe("usageTiles", () => {
     expect(total.today).toBeNull();
   });
 
-  it("turns errors into problem tiles with a short action and keeps sign-in apart", () => {
+  it("shows today's spend from the budget window itself when that window is daily", () => {
+    const tile = only(
+      tilesOf([
+        entry(
+          "mw",
+          "acp-mwapi",
+          ok(null, [
+            win("daily", 36, 20, {
+              label: "Daily limit",
+              cost: { usedUsdCents: 1800, limitUsdCents: 5000 },
+            }),
+            win("custom", 12, 400, {
+              label: "Monthly limit",
+              cost: { usedUsdCents: 6000, limitUsdCents: 50000 },
+            }),
+          ]),
+          { accountLabel: "MWAPI" },
+        ),
+      ]),
+      "budget",
+    );
+    expect(tile.budget.cost).toEqual({
+      usedUsdCents: 1800,
+      limitUsdCents: 5000,
+    });
+    expect(tile.today?.cost.usedUsdCents).toBe(1800);
+  });
+
+  it("turns errors into problem tiles with a short action and keeps sign-in to accounts", () => {
     const tiles = usageTiles(
       groupUsage(
         {
@@ -260,8 +342,17 @@ describe("usageTiles", () => {
               entry(
                 "blocked",
                 "claude-code",
-                { status: "error", message: "Access blocked (403)" },
+                { status: "error", message: "Access blocked (HTTP 403)" },
                 { accountKey: "anthropic:account:blocked" },
+              ),
+              entry(
+                "refused",
+                "claude-code",
+                {
+                  status: "error",
+                  message: "connect ECONNREFUSED 104.18.0.1:443",
+                },
+                { accountKey: "anthropic:account:refused" },
               ),
               entry(
                 "expired",
@@ -280,6 +371,12 @@ describe("usageTiles", () => {
                 scope: "shared",
                 failure: "key command failed",
               }),
+              entry(
+                "sub",
+                "acp-sub",
+                { status: "expired" },
+                { accountLabel: "Sub key", scope: "shared" },
+              ),
             ]),
           ],
         },
@@ -290,14 +387,16 @@ describe("usageTiles", () => {
     expect(
       tiles.map((tile) =>
         tile.kind === "problem"
-          ? [tile.key, tile.action, tile.signIn]
+          ? [tile.key, tile.action, tile.signIn, tile.keySource]
           : tile.kind,
       ),
     ).toEqual([
-      ["blocked", "403 · Fix", false],
-      ["expired", "Sign in", true],
-      ["failed", "Fix", false],
-      ["mw", "Key · Fix", false],
+      ["blocked", "403 · Fix", false, false],
+      ["refused", "Fix", false, false],
+      ["expired", "Sign in", true, false],
+      ["failed", "Fix", false, false],
+      ["mw", "Key · Fix", false, true],
+      ["sub", "Key · Fix", false, true],
     ]);
   });
 

@@ -150,7 +150,7 @@ export function inferredKind(window: GroupedWindow): UsageWindowKind {
   return "custom";
 }
 
-function latestReset(windows: GroupedWindow[]): string | null {
+export function latestReset(windows: GroupedWindow[]): string | null {
   let latest: string | null = null;
   for (const window of windows) {
     if (window.resetsAt === null) return null;
