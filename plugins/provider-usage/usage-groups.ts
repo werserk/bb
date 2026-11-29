@@ -1,4 +1,5 @@
 import type {
+  ProviderUsage,
   UsageMachine,
   UsageProvider,
   UsageSnapshot,
@@ -7,8 +8,6 @@ import type {
 } from "./usage-schema.js";
 
 export const STALE_AFTER_MS = 15 * 60_000;
-
-const COMPOSITE_KINDS = ["five-hour", "weekly"] as const;
 
 export type AccountState = "ready" | "full" | "new" | "error";
 
@@ -30,6 +29,7 @@ export interface GroupedAccount {
   label: string;
   planLabel: string | null;
   state: AccountState;
+  status: ProviderUsage["status"] | null;
   stale: boolean;
   ageMs: number | null;
   observedAt: number | null;
@@ -40,38 +40,12 @@ export interface GroupedAccount {
   windows: GroupedWindow[];
 }
 
-export type SlotKind = "open" | "full" | "nodata";
-
-export interface CompositeSlot {
-  account: GroupedAccount;
-  kind: SlotKind;
-  window: GroupedWindow | null;
-  reason: "new" | "error" | "not-reported" | null;
-}
-
-export interface CompositeRow {
-  key: string;
-  short: string;
-  label: string;
-  slots: CompositeSlot[];
-  open: number;
-  total: number;
-  nextBack: CompositeSlot | null;
-  nearestReset: CompositeSlot | null;
-  stale: boolean;
-}
-
 export interface QuotaSection {
   kind: "quota";
   key: string;
   providerId: string;
   provider: UsageProvider;
   accounts: GroupedAccount[];
-  rows: CompositeRow[];
-  single: boolean;
-  ready: number;
-  total: number;
-  counts: Record<AccountState, number>;
   staleAgeMs: number | null;
 }
 
@@ -168,7 +142,7 @@ function groupedWindow(window: UsageWindow, now: number): GroupedWindow {
   };
 }
 
-function inferredKind(window: GroupedWindow): UsageWindowKind {
+export function inferredKind(window: GroupedWindow): UsageWindowKind {
   if (window.kind !== "custom") return window.kind;
   if (window.short === "5h") return "five-hour";
   if (window.short === "7d") return "weekly";
@@ -242,6 +216,7 @@ function groupedAccount(
     label,
     planLabel: ok?.planLabel ?? null,
     state,
+    status: usage?.status ?? null,
     stale: ok !== null && ageMs !== null && ageMs > staleAfterMs,
     ageMs,
     observedAt,
@@ -250,77 +225,6 @@ function groupedAccount(
     message,
     backAt,
     windows,
-  };
-}
-
-function compositeWindowOf(
-  account: GroupedAccount,
-  kind: UsageWindowKind,
-): GroupedWindow | null {
-  return (
-    account.windows.find(
-      (window) =>
-        window.model === null &&
-        window.cost === null &&
-        inferredKind(window) === kind,
-    ) ?? null
-  );
-}
-
-function earliest(
-  slots: CompositeSlot[],
-  pick: (slot: CompositeSlot) => boolean,
-): CompositeSlot | null {
-  let best: CompositeSlot | null = null;
-  for (const slot of slots) {
-    if (!pick(slot) || slot.window?.resetsAt == null) continue;
-    if (
-      best === null ||
-      Date.parse(slot.window.resetsAt) < Date.parse(best.window!.resetsAt!)
-    )
-      best = slot;
-  }
-  return best;
-}
-
-function compositeRow(
-  key: string,
-  accounts: GroupedAccount[],
-  find: (account: GroupedAccount) => GroupedWindow | null,
-): CompositeRow | null {
-  let reference: GroupedWindow | null = null;
-  const slots = accounts.map((account): CompositeSlot => {
-    if (account.state === "new" || account.state === "error")
-      return {
-        account,
-        kind: "nodata",
-        window: null,
-        reason: account.state,
-      };
-    const window = find(account);
-    if (window === null)
-      return { account, kind: "nodata", window: null, reason: "not-reported" };
-    reference ??= window;
-    return {
-      account,
-      kind: window.full ? "full" : "open",
-      window,
-      reason: null,
-    };
-  });
-  if (reference === null) return null;
-  const ref: GroupedWindow = reference;
-  const open = slots.filter((slot) => slot.kind === "open");
-  return {
-    key,
-    short: ref.short,
-    label: ref.label.replace(/ · stale$/u, ""),
-    slots,
-    open: open.length,
-    total: slots.length,
-    nextBack: earliest(slots, (slot) => slot.kind === "full"),
-    nearestReset: earliest(slots, (slot) => slot.kind === "open"),
-    stale: slots.some((slot) => slot.account.stale && slot.kind !== "nodata"),
   };
 }
 
@@ -337,64 +241,12 @@ function quotaSection(
   provider: UsageProvider,
   accounts: GroupedAccount[],
 ): QuotaSection {
-  const single = accounts.length === 1;
-  const rows: CompositeRow[] = [];
-  if (single) {
-    const account = accounts[0]!;
-    for (const window of account.windows) {
-      if (window.model !== null || window.cost !== null) continue;
-      const row = compositeRow(
-        window.key,
-        accounts,
-        (candidate) =>
-          candidate.windows.find((item) => item.key === window.key) ?? null,
-      );
-      if (row !== null) rows.push(row);
-    }
-  } else {
-    for (const kind of COMPOSITE_KINDS) {
-      const row = compositeRow(kind, accounts, (account) =>
-        compositeWindowOf(account, kind),
-      );
-      if (row !== null) rows.push(row);
-    }
-    const keys = new Set<string>();
-    for (const account of accounts)
-      for (const window of account.windows)
-        if (
-          window.model === null &&
-          window.cost === null &&
-          !COMPOSITE_KINDS.some((kind) => kind === inferredKind(window))
-        )
-          keys.add(window.key);
-    for (const key of keys) {
-      const row = compositeRow(
-        key,
-        accounts,
-        (account) =>
-          account.windows.find((window) => window.key === key) ?? null,
-      );
-      if (row !== null) rows.push(row);
-    }
-  }
-  const counts: Record<AccountState, number> = {
-    ready: 0,
-    full: 0,
-    new: 0,
-    error: 0,
-  };
-  for (const account of accounts) counts[account.state] += 1;
   return {
     kind: "quota",
     key: providerId,
     providerId,
     provider,
     accounts,
-    rows,
-    single,
-    ready: counts.ready,
-    total: accounts.length,
-    counts,
     staleAgeMs: maxAge(accounts),
   };
 }

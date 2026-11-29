@@ -308,3 +308,99 @@ export const sourceErrorSnapshot: UsageSnapshot = {
 export const singleAccountSnapshot: UsageSnapshot = {
   machines: [host([opencodeGo])],
 };
+
+export const panelSnapshot: UsageSnapshot = {
+  machines: [
+    pool([
+      account(
+        "panel-claude-a",
+        "claude-code",
+        ok("a@example.com", "Pro", [
+          window("five-hour", 0, null),
+          window("weekly", 100, hm(4, 33)),
+        ]),
+      ),
+      account(
+        "panel-claude-b",
+        "claude-code",
+        ok("b@example.com", "Max 5x", [
+          window("five-hour", 36, hm(1, 33)),
+          window("weekly", 96, hm(5 * 24 + 14)),
+        ]),
+      ),
+      account(
+        "panel-claude-c",
+        "claude-code",
+        ok("c@example.com", "Max 5x", [
+          window("five-hour", 0, null),
+          window("weekly", 80, hm(24)),
+        ]),
+      ),
+      account(
+        "panel-claude-d",
+        "claude-code",
+        {
+          status: "error",
+          message: "Access blocked (403)",
+        },
+        { accountLabel: "d@example.com" },
+      ),
+      account(
+        "panel-codex-a",
+        "codex",
+        ok("a@example.com", "Pro", [window("weekly", 28, hm(5 * 24 + 3))]),
+      ),
+      account(
+        "panel-codex-b",
+        "codex",
+        ok("b@example.com", "Pro", [
+          window("five-hour", 0, hm(4, 59)),
+          window("weekly", 100, hm(2 * 24 + 19)),
+        ]),
+      ),
+    ]),
+    host([
+      account("m4-codex", "codex", ok(null, null, []), { observedAt: null }),
+      account(
+        "m4-opencode-go",
+        "acp-opencode-go",
+        ok(null, null, [
+          window("five-hour", 0, hm(3, 26)),
+          window("weekly", 7, hm(1, 42)),
+          window("custom", 3, hm(25 * 24)),
+        ]),
+      ),
+    ]),
+    keys([mwapiError]),
+  ],
+};
+
+export const budgetSnapshot: UsageSnapshot = {
+  machines: [
+    pool([
+      account(
+        "budget-codex-a",
+        "codex",
+        ok("a@example.com", "Pro", [window("weekly", 28, hm(5 * 24 + 3))]),
+      ),
+    ]),
+    host([opencodeGo]),
+    keys([
+      account(
+        "sub2api-mwapi",
+        "acp-mwapi",
+        ok(null, "key", [
+          window("custom", 36.8, hm(19 * 24), {
+            label: "Total",
+            cost: { usedUsdCents: 1840, limitUsdCents: 5000 },
+          }),
+          window("daily", 13, hm(5, 50), {
+            label: "Daily spend",
+            cost: { usedUsdCents: 130, limitUsdCents: 1000 },
+          }),
+        ]),
+        { accountLabel: "MWAPI" },
+      ),
+    ]),
+  ],
+};

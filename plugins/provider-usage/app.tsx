@@ -21,7 +21,8 @@ import {
   usageFeedbackMessages,
 } from "./usage-feedback.js";
 import { groupUsage } from "./usage-groups.js";
-import { UsageSections, UsageTooltipProvider } from "./usage-popover.js";
+import { UsageTiles, UsageTooltipProvider } from "./usage-popover.js";
+import { usageTiles } from "./usage-tiles.js";
 import { UsageSettings } from "./settings.js";
 
 export interface UsageStoreSnapshot {
@@ -225,13 +226,11 @@ export function ProviderUsageStatusContent({
   snapshot,
   refreshEnabled = true,
   now: fixedNow,
-  initialExpanded,
 }: ExperimentalSidebarFooterDisclosureProps & {
   pluginId: string;
   snapshot: UsageStoreSnapshot;
   refreshEnabled?: boolean;
   now?: number;
-  initialExpanded?: readonly string[];
 }) {
   const [tick, setTick] = useState(() => Date.now());
   useEffect(() => {
@@ -242,6 +241,7 @@ export function ProviderUsageStatusContent({
   const now = fixedNow ?? tick;
   const data = snapshot.data;
   const groups = useMemo(() => groupUsage(data, now), [data, now]);
+  const tiles = useMemo(() => usageTiles(groups.sections, now), [groups, now]);
   const providerKey = useMemo(
     () =>
       [
@@ -361,10 +361,9 @@ export function ProviderUsageStatusContent({
           data-provider-usage-header=""
           className="flex h-9 min-w-0 shrink-0 items-center gap-1.5 border-b border-sidebar-border pl-3 pr-1.5"
         >
-          <span className="text-2xs font-semibold text-sidebar-foreground">
+          <span className="shrink-0 text-2xs font-semibold text-sidebar-foreground">
             Usage
           </span>
-          <span className="flex-1" />
           {staleShared ? (
             <span
               data-provider-usage-stale=""
@@ -385,6 +384,7 @@ export function ProviderUsageStatusContent({
               {updated}
             </span>
           ) : null}
+          <span className="flex-1" />
           <button
             type="button"
             aria-label="Reload provider usage"
@@ -421,7 +421,7 @@ export function ProviderUsageStatusContent({
           viewportProps={{
             id: panelId,
             "aria-label": "Provider usage",
-            className: "max-h-[calc(50svh-2.25rem)] px-3 py-1",
+            className: "max-h-[calc(50svh-2.25rem)] px-2.5 py-1",
           }}
         >
           {notice !== null && notice.kind !== "loading" ? (
@@ -460,11 +460,7 @@ export function ProviderUsageStatusContent({
           {notice?.kind === "loading" ? (
             <UsageSkeleton rows={2} />
           ) : notice?.kind === "empty" ? null : (
-            <UsageSections
-              sections={groups.sections}
-              now={now}
-              initialExpanded={initialExpanded}
-            />
+            <UsageTiles tiles={tiles} now={now} />
           )}
         </ScrollArea>
       </div>

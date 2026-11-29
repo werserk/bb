@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { experimental_ProviderIcon as ProviderIcon } from "@get-bb/plugin-sdk/app";
 import { Icon } from "@/components/ui/icon";
 import {
@@ -8,35 +8,28 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import {
-  budgetErrorTip,
-  budgetText,
-  budgetTip,
-  countTip,
-  resetTip,
-  sentence,
-  slotTip,
-  staleMarkerTip,
-  windowResetLine,
-  type TipLines,
-} from "./usage-copy.js";
-import { formatDuration, formatUntil } from "./usage-format.js";
-import {
-  budgetWindow,
-  type BudgetSection,
-  type CompositeRow,
-  type CompositeSlot,
-  type GroupedAccount,
-  type GroupedWindow,
-  type QuotaSection,
-  type UsageSection,
-} from "./usage-groups.js";
+import { tileTip, type TipLines } from "./usage-copy.js";
+import { formatUntil, formatUsdCents } from "./usage-format.js";
+import { inferredKind, type GroupedWindow } from "./usage-groups.js";
+import { ringTone, type RingTone, type UsageTile } from "./usage-tiles.js";
 
 const TOOLTIP_DELAY_MS = 300;
-const FOCUS_RING =
-  "rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring";
-const STALE_FILL =
-  "repeating-linear-gradient(135deg, var(--muted-foreground) 0 3px, transparent 3px 6px)";
+const BIG = { size: 54, stroke: 5 };
+const SMALL = { size: 22, stroke: 2.5 };
+const PACE_STROKE = 1.6;
+const PACE_GAP = 2.6;
+
+const TONE_STROKE: Record<RingTone, string> = {
+  neutral: "text-sidebar-foreground/85",
+  warn: "text-warning",
+  crit: "text-destructive",
+};
+
+const TONE_TEXT: Record<RingTone, string> = {
+  neutral: "text-sidebar-foreground",
+  warn: "text-warning",
+  crit: "text-destructive",
+};
 
 export function UsageTooltipProvider({ children }: { children: ReactNode }) {
   return (
@@ -70,848 +63,403 @@ function tipLabel(lines: TipLines): string {
   return lines.map((line) => line.replace(/[.:]$/u, "")).join(". ");
 }
 
-function fillClass(usedPercent: number): string {
-  return usedPercent >= 80 ? "bg-warning" : "bg-sidebar-foreground/85";
-}
-
-function Slot({
-  slot,
-  rowShort,
-  now,
-  className,
+function Ring({
+  size,
+  stroke,
+  percent,
+  tone,
+  pace = null,
+  dashed = false,
+  children,
 }: {
-  slot: CompositeSlot;
-  rowShort: string;
-  now: number;
-  className?: string;
+  size: number;
+  stroke: number;
+  percent: number;
+  tone: RingTone;
+  pace?: number | null;
+  dashed?: boolean;
+  children: ReactNode;
 }) {
-  const lines = slotTip(slot, rowShort, now);
-  const stale = slot.account.stale && slot.kind !== "nodata";
-  const used = slot.window?.usedPercent ?? 0;
+  const half = size / 2;
+  const radius = (size - stroke) / 2;
+  const circumference = 2 * Math.PI * radius;
+  const length = (circumference * Math.max(0, Math.min(100, percent))) / 100;
+  const paceRadius = radius - stroke / 2 - PACE_GAP;
+  const paceCircumference = 2 * Math.PI * paceRadius;
   return (
-    <Tip lines={lines}>
-      <span
-        tabIndex={0}
-        role="img"
-        aria-label={tipLabel(lines)}
-        data-slot-kind={slot.kind}
-        data-slot-stale={stale ? "" : undefined}
-        className={cn(
-          "relative block min-w-1 flex-1 overflow-hidden",
-          FOCUS_RING,
-          slot.kind === "nodata"
-            ? "border border-dashed border-muted-foreground/50"
-            : slot.kind === "full"
-              ? stale
-                ? "bg-muted-foreground/40"
-                : "bg-destructive"
-              : "bg-sidebar-border",
-          "hover:outline hover:outline-1 hover:outline-offset-1 hover:outline-muted-foreground/60",
-          className,
-        )}
-      >
-        {slot.kind === "open" ? (
-          <span
-            className={cn(
-              "absolute inset-y-0 left-0",
-              stale ? undefined : fillClass(used),
-            )}
-            style={{
-              width: `${Math.max(used > 0 ? 4 : 0, Math.min(100, used))}%`,
-              background: stale ? STALE_FILL : undefined,
-            }}
-          />
-        ) : slot.kind === "full" && stale ? (
-          <span
-            className="absolute inset-0"
-            style={{ background: STALE_FILL }}
-          />
-        ) : null}
-      </span>
-    </Tip>
-  );
-}
-
-function ClockIcon() {
-  return <Icon name="Clock" aria-hidden="true" className="size-2.5 shrink-0" />;
-}
-
-function RowRight({
-  row,
-  section,
-  now,
-}: {
-  row: CompositeRow;
-  section: QuotaSection;
-  now: number;
-}) {
-  const tilde = row.stale ? "~" : "";
-  if (section.single) {
-    const slot = row.slots[0]!;
-    const window = slot.window;
-    const lines = slotTip(slot, row.short, now);
-    const full = slot.kind === "full";
-    const until = formatUntil(window?.resetsAt ?? null, now);
-    return (
-      <Tip lines={lines}>
-        <span
-          tabIndex={0}
-          aria-label={tipLabel(lines)}
-          className={cn(
-            "flex items-center justify-end gap-1.5 whitespace-nowrap tabular-nums",
-            FOCUS_RING,
-          )}
-        >
-          <b
-            className={cn(
-              "font-semibold",
-              full ? "text-destructive" : row.stale && "text-muted-foreground",
-            )}
-          >
-            {window === null
-              ? "—"
-              : `${tilde}${Math.round(window.usedPercent)}%`}
-          </b>
-          {until === null ? null : (
-            <span
-              className={cn(
-                "flex items-center gap-0.5",
-                full ? "text-destructive" : "text-muted-foreground",
-              )}
-            >
-              {full ? <ClockIcon /> : null}
-              {tilde}
-              {until}
-            </span>
-          )}
-        </span>
-      </Tip>
-    );
-  }
-  const back = row.nextBack;
-  const reset = back ?? row.nearestReset;
-  const until = formatUntil(reset?.window?.resetsAt ?? null, now);
-  const lines = resetTip(row, now);
-  return (
-    <Tip lines={lines}>
-      <span
-        tabIndex={0}
-        aria-label={tipLabel(lines)}
-        className={cn(
-          "flex items-center justify-end gap-1.5 whitespace-nowrap tabular-nums",
-          FOCUS_RING,
-        )}
-      >
-        <b
-          className={cn(
-            "font-semibold",
-            row.stale ? "text-muted-foreground" : "text-sidebar-foreground",
-          )}
-        >
-          {row.open}/{row.total}
-        </b>
-        <span
-          className={cn(
-            "flex items-center gap-0.5",
-            back !== null && !row.stale
-              ? "text-destructive"
-              : "text-muted-foreground",
-          )}
-        >
-          {back !== null ? <ClockIcon /> : null}
-          {until === null ? "—" : `${tilde}${until}`}
-        </span>
-      </span>
-    </Tip>
-  );
-}
-
-function WindowRow({
-  row,
-  section,
-  now,
-}: {
-  row: CompositeRow;
-  section: QuotaSection;
-  now: number;
-}) {
-  return (
-    <div
-      data-usage-row={row.short}
-      className="grid h-5 grid-cols-[1.75rem_minmax(0,1fr)_5.25rem] items-center gap-2"
+    <span
+      className="relative block shrink-0"
+      style={{ width: size, height: size }}
     >
-      <span
-        className={cn(
-          "truncate",
-          row.stale ? "text-subtle-foreground" : "text-muted-foreground",
-        )}
-        title={row.label}
-      >
-        {row.short}
-      </span>
-      <span className={cn("flex gap-0.5", section.single ? "h-1.5" : "h-2")}>
-        {row.slots.map((slot) => (
-          <Slot
-            key={slot.account.id}
-            slot={slot}
-            rowShort={row.short}
-            now={now}
-          />
-        ))}
-      </span>
-      <RowRight row={row} section={section} now={now} />
-    </div>
-  );
-}
-
-function MiniWindow({
-  account,
-  window,
-  now,
-}: {
-  account: GroupedAccount;
-  window: GroupedWindow | null;
-  now: number;
-}) {
-  if (window === null)
-    return <span className="text-right text-subtle-foreground">—</span>;
-  const slot: CompositeSlot = {
-    account,
-    window,
-    kind: window.full ? "full" : "open",
-    reason: null,
-  };
-  if (window.full) {
-    const lines = slotTip(slot, window.short, now);
-    return (
-      <Tip lines={lines}>
-        <span
-          tabIndex={0}
-          aria-label={tipLabel(lines)}
-          className={cn(
-            "flex items-center justify-end gap-0.5 whitespace-nowrap font-semibold tabular-nums text-destructive",
-            FOCUS_RING,
-          )}
-        >
-          <ClockIcon />
-          {formatUntil(window.resetsAt, now) ?? "full"}
-        </span>
-      </Tip>
-    );
-  }
-  return (
-    <span className="flex items-center gap-1.5">
-      <span className="flex h-1.5 w-8 shrink-0">
-        <Slot slot={slot} rowShort={window.short} now={now} />
-      </span>
-      <span className="w-7 text-right tabular-nums text-muted-foreground">
-        {account.stale ? "~" : ""}
-        {Math.round(window.usedPercent)}%
-      </span>
-    </span>
-  );
-}
-
-function ModelWindows({
-  account,
-  now,
-}: {
-  account: GroupedAccount;
-  now: number;
-}) {
-  const windows = account.windows.filter(
-    (window) => window.model !== null && window.cost === null,
-  );
-  if (windows.length === 0) return null;
-  return (
-    <div className="flex flex-wrap gap-x-2 pl-2 text-subtle-foreground">
-      {windows.map((window) => {
-        const slot: CompositeSlot = {
-          account,
-          window,
-          kind: window.full ? "full" : "open",
-          reason: null,
-        };
-        const lines = slotTip(slot, window.short, now);
-        const model = window.model!;
-        return (
-          <Tip key={window.key} lines={lines}>
-            <span
-              tabIndex={0}
-              aria-label={tipLabel(lines)}
-              className={cn(
-                "tabular-nums",
-                FOCUS_RING,
-                window.full && "font-semibold text-destructive",
-              )}
-            >
-              {window.short} · {model.charAt(0).toUpperCase() + model.slice(1)}{" "}
-              {window.full
-                ? `back in ${formatUntil(window.resetsAt, now) ?? "?"}`
-                : `${Math.round(window.usedPercent)}%`}
-            </span>
-          </Tip>
-        );
-      })}
-    </div>
-  );
-}
-
-function SpendLines({
-  account,
-  now,
-}: {
-  account: GroupedAccount;
-  now: number;
-}) {
-  return account.windows
-    .filter((window) => window.cost !== null)
-    .map((window) => (
-      <BudgetLine
-        key={window.key}
-        account={account}
-        window={window}
-        label={window.short}
-        now={now}
-      />
-    ));
-}
-
-function PlanChip({ plan }: { plan: string | null }) {
-  if (plan === null) return null;
-  return (
-    <span className="shrink-0 rounded-sm bg-sidebar-border/60 px-1 py-0.5 text-[0.5625rem] leading-none text-muted-foreground">
-      {plan}
-    </span>
-  );
-}
-
-function AccountRows({ section, now }: { section: QuotaSection; now: number }) {
-  const columns = section.single ? [] : section.rows.slice(0, 2);
-  const grid =
-    columns.length === 2
-      ? "grid-cols-[minmax(0,1fr)_3.75rem_3.75rem]"
-      : columns.length === 1
-        ? "grid-cols-[minmax(0,1fr)_3.75rem]"
-        : "grid-cols-[minmax(0,1fr)]";
-  return (
-    <div
-      role="list"
-      aria-label={`${section.provider.displayName} accounts`}
-      className="mt-1.5 border-t border-dashed border-sidebar-border pt-1"
-    >
-      {columns.length > 0 ? (
-        <div
-          aria-hidden="true"
-          className={cn(
-            "grid h-4 items-center gap-1.5 text-subtle-foreground",
-            grid,
-          )}
-        >
-          <span />
-          {columns.map((row) => (
-            <span key={row.key} className="pl-1">
-              {row.short}
-            </span>
-          ))}
-        </div>
-      ) : null}
-      {section.accounts.map((account) => (
-        <div key={account.id} role="listitem" className="py-0.5">
-          <div
-            className={cn(
-              "grid min-h-5 items-center gap-1.5",
-              account.state === "new" || account.state === "error"
-                ? "grid-cols-[minmax(0,1fr)]"
-                : grid,
-            )}
-          >
-            <span className="flex min-w-0 items-center gap-1.5">
-              <span
-                title={account.label}
-                className={cn(
-                  "truncate font-medium",
-                  account.state === "full"
-                    ? "text-muted-foreground"
-                    : "text-sidebar-foreground",
-                )}
-              >
-                {account.label}
-              </span>
-              <PlanChip plan={account.planLabel} />
-              {account.state === "new" ? (
-                <span className="truncate italic text-subtle-foreground">
-                  no data yet
-                </span>
-              ) : account.state === "error" ? (
-                <span className="flex min-w-0 items-center gap-1 text-warning">
-                  <Icon
-                    name="AlertTriangle"
-                    aria-hidden="true"
-                    className="size-3 shrink-0"
-                  />
-                  <span className="truncate">{account.message}</span>
-                </span>
-              ) : null}
-            </span>
-            {account.state === "new" || account.state === "error"
-              ? null
-              : columns.map((row) => (
-                  <MiniWindow
-                    key={row.key}
-                    account={account}
-                    window={
-                      row.slots.find((slot) => slot.account.id === account.id)
-                        ?.window ?? null
-                    }
-                    now={now}
-                  />
-                ))}
-          </div>
-          <ModelWindows account={account} now={now} />
-          {section.single ? null : (
-            <div className="pl-2">
-              <SpendLines account={account} now={now} />
-            </div>
-          )}
-        </div>
-      ))}
-    </div>
-  );
-}
-
-function SectionHeader({
-  icon,
-  name,
-  staleAccount,
-  count,
-  expanded,
-  onToggle,
-  now,
-}: {
-  icon: ReactNode;
-  name: string;
-  staleAccount: GroupedAccount | null;
-  count: ReactNode;
-  expanded: boolean;
-  onToggle: () => void;
-  now: number;
-}) {
-  return (
-    <div className="mb-0.5 flex h-5 min-w-0 items-center gap-1.5">
-      <button
-        type="button"
-        tabIndex={-1}
+      <svg
+        width={size}
+        height={size}
+        viewBox={`0 0 ${size} ${size}`}
         aria-hidden="true"
-        className="flex min-w-0 items-center gap-1.5 font-semibold text-sidebar-foreground"
-        onClick={onToggle}
+        className="block overflow-visible"
       >
-        {icon}
-        <span className="truncate">{name}</span>
-      </button>
-      {staleAccount !== null && staleAccount.ageMs !== null ? (
-        <Tip lines={staleMarkerTip(staleAccount, now)}>
+        {dashed ? (
+          <circle
+            cx={half}
+            cy={half}
+            r={radius}
+            fill="none"
+            stroke="currentColor"
+            strokeWidth={1.2}
+            strokeDasharray="2 3"
+            className="text-muted-foreground/60"
+          />
+        ) : (
+          <circle
+            cx={half}
+            cy={half}
+            r={radius}
+            fill="none"
+            stroke="currentColor"
+            strokeWidth={stroke}
+            className="text-sidebar-border"
+          />
+        )}
+        {!dashed && length > 0 ? (
+          <circle
+            data-ring-arc=""
+            cx={half}
+            cy={half}
+            r={radius}
+            fill="none"
+            stroke="currentColor"
+            strokeWidth={stroke}
+            strokeLinecap={percent >= 100 ? "butt" : "round"}
+            strokeDasharray={`${length.toFixed(2)} ${circumference.toFixed(2)}`}
+            transform={`rotate(-90 ${half} ${half})`}
+            className={TONE_STROKE[tone]}
+          />
+        ) : null}
+        {pace !== null && pace > 0 ? (
+          <circle
+            data-pace-arc={pace.toFixed(3)}
+            cx={half}
+            cy={half}
+            r={paceRadius}
+            fill="none"
+            stroke="currentColor"
+            strokeWidth={PACE_STROKE}
+            strokeLinecap="round"
+            strokeDasharray={`${(paceCircumference * pace).toFixed(2)} ${paceCircumference.toFixed(2)}`}
+            transform={`rotate(-90 ${half} ${half})`}
+            className="text-muted-foreground"
+          />
+        ) : null}
+      </svg>
+      <span className="absolute inset-0 flex flex-col items-center justify-center font-semibold leading-none tabular-nums tracking-tight">
+        {children}
+      </span>
+    </span>
+  );
+}
+
+function percentText(window: GroupedWindow, stale: boolean): string {
+  return `${stale ? "~" : ""}${Math.round(window.usedPercent)}%`;
+}
+
+function wholeUsd(cents: number): string {
+  return cents >= 1_000
+    ? formatUsdCents(Math.floor(cents / 100) * 100, false)
+    : formatUsdCents(cents, false);
+}
+
+function BottomLine({
+  tone = "muted",
+  reset = false,
+  text,
+}: {
+  tone?: "muted" | "crit";
+  reset?: boolean;
+  text: string;
+}) {
+  return (
+    <span
+      className={cn(
+        "flex h-4 w-full min-w-0 items-center justify-center gap-0.5 whitespace-nowrap text-[0.65625rem] tabular-nums tracking-tight",
+        tone === "crit" ? "text-destructive" : "text-muted-foreground",
+      )}
+    >
+      {reset ? (
+        <Icon
+          name="RotateCcw"
+          aria-hidden="true"
+          className="size-2.5 shrink-0"
+        />
+      ) : null}
+      <span className="min-w-0 truncate">{text}</span>
+    </span>
+  );
+}
+
+function QuotaBody({
+  tile,
+  now,
+}: {
+  tile: Extract<UsageTile, { kind: "quota" }>;
+  now: number;
+}) {
+  const { big, small, account } = tile;
+  const tone = ringTone(big.usedPercent, big.full);
+  const until = formatUntil(big.resetsAt, now);
+  return (
+    <>
+      <span className="flex h-[3.625rem] items-end justify-center gap-1">
+        <Ring
+          size={BIG.size}
+          stroke={BIG.stroke}
+          percent={big.usedPercent}
+          tone={tone}
+          pace={tile.pace}
+        >
           <span
-            tabIndex={0}
-            aria-label={tipLabel(staleMarkerTip(staleAccount, now))}
+            data-ring-big=""
             className={cn(
-              "flex shrink-0 items-center gap-0.5 text-[0.625rem] text-warning",
-              FOCUS_RING,
+              big.full ? "text-xs" : "text-[0.84375rem]",
+              account.stale ? "text-muted-foreground" : TONE_TEXT[tone],
             )}
           >
-            <Icon
-              name="AlertTriangle"
-              aria-hidden="true"
-              className="size-2.5"
-            />
-            {formatDuration(staleAccount.ageMs)}
+            {percentText(big, account.stale)}
           </span>
-        </Tip>
-      ) : null}
-      <span className="flex-1" />
-      {count}
-      <button
-        type="button"
-        aria-expanded={expanded}
-        aria-label={`${expanded ? "Hide" : "Show"} ${name} accounts`}
-        className={cn(
-          "flex size-5 shrink-0 items-center justify-center text-muted-foreground hover:text-sidebar-foreground",
-          FOCUS_RING,
+          {inferredKind(big) === "weekly" ? null : (
+            <span className="mt-0.5 text-[0.5625rem] font-medium text-muted-foreground">
+              {big.short}
+            </span>
+          )}
+        </Ring>
+        {small === null ? null : (
+          <Ring
+            size={SMALL.size}
+            stroke={SMALL.stroke}
+            percent={small.usedPercent}
+            tone={ringTone(small.usedPercent, small.full)}
+          >
+            <span
+              data-ring-small=""
+              className={cn(
+                "text-[0.45rem] tracking-tighter",
+                account.stale
+                  ? "text-muted-foreground"
+                  : TONE_TEXT[ringTone(small.usedPercent, small.full)],
+              )}
+            >
+              {Math.round(small.usedPercent)}%
+            </span>
+          </Ring>
         )}
-        onClick={onToggle}
-      >
-        <Icon
-          name={expanded ? "ChevronDown" : "ChevronRight"}
-          aria-hidden="true"
-          className="size-3.5"
+      </span>
+      {big.full ? (
+        <BottomLine
+          tone="crit"
+          text={until === null ? "full" : `back in ${until}`}
         />
-      </button>
-    </div>
+      ) : (
+        <BottomLine
+          reset={until !== null}
+          text={until === null ? "—" : until === "now" ? "reset due" : until}
+        />
+      )}
+    </>
   );
 }
 
-function oldestStale(accounts: GroupedAccount[]): GroupedAccount | null {
-  let oldest: GroupedAccount | null = null;
-  for (const account of accounts)
-    if (
-      account.stale &&
-      (oldest === null || (account.ageMs ?? 0) > (oldest.ageMs ?? 0))
-    )
-      oldest = account;
-  return oldest;
-}
-
-function QuotaSectionView({
-  section,
-  expanded,
-  onToggle,
-  now,
+function BudgetBody({
+  tile,
 }: {
-  section: QuotaSection;
-  expanded: boolean;
-  onToggle: () => void;
-  now: number;
+  tile: Extract<UsageTile, { kind: "budget" }>;
 }) {
-  const name = section.provider.displayName;
-  const countLines = countTip(section, now);
-  const count = section.single ? null : (
-    <Tip lines={countLines}>
-      <span
-        tabIndex={0}
-        aria-label={tipLabel(countLines)}
-        className={cn(
-          "shrink-0 whitespace-nowrap",
-          section.ready === 0
-            ? "font-semibold text-destructive"
-            : "text-muted-foreground",
-          FOCUS_RING,
-        )}
-      >
-        {section.ready} of {section.total} ready
-        {section.counts.new > 0 ? (
-          <span className="text-subtle-foreground">
-            {" "}
-            · {section.counts.new} new
-          </span>
-        ) : null}
-        {section.counts.error > 0 ? (
-          <span className="text-warning">
-            {" "}
-            · {section.counts.error} unavailable
-          </span>
-        ) : null}
-      </span>
-    </Tip>
+  const { budget, today, account } = tile;
+  const tone = ringTone(tile.usedPercent, tile.full);
+  const left = Math.max(
+    0,
+    budget.cost.limitUsdCents - budget.cost.usedUsdCents,
   );
   return (
-    <section
-      aria-label={name}
-      data-usage-section={section.providerId}
-      className="border-t border-sidebar-border py-2 first:border-t-0"
-    >
-      <SectionHeader
-        icon={
-          <ProviderIcon
-            providerKind="agent"
-            provider={{ ...section.provider, id: section.providerId }}
-            fallback="Bot"
-            className="size-3.5 shrink-0"
-          />
-        }
-        name={name}
-        staleAccount={oldestStale(section.accounts)}
-        count={count}
-        expanded={expanded}
-        onToggle={onToggle}
-        now={now}
-      />
-      {section.rows.map((row) => (
-        <WindowRow key={row.key} row={row} section={section} now={now} />
-      ))}
-      {section.single ? (
-        <SpendLines account={section.accounts[0]!} now={now} />
-      ) : null}
-      {section.rows.length === 0 && !expanded
-        ? section.accounts.map((account) => (
-            <AccountStatusLine
-              key={account.id}
-              account={account}
-              showLabel={account.label !== name}
-            />
-          ))
-        : null}
-      {expanded ? <AccountRows section={section} now={now} /> : null}
-    </section>
-  );
-}
-
-function AccountStatusLine({
-  account,
-  showLabel,
-}: {
-  account: GroupedAccount;
-  showLabel: boolean;
-}) {
-  const tone =
-    account.state === "error"
-      ? "warning"
-      : account.state === "new"
-        ? "new"
-        : "plain";
-  const text =
-    tone === "warning"
-      ? `Usage unavailable · ${account.message ?? "error"}`
-      : tone === "new"
-        ? "No reading yet"
-        : "No usage limits reported for this plan.";
-  const lines: TipLines =
-    tone === "warning"
-      ? [
-          account.label,
-          "Usage unavailable",
-          sentence(account.message ?? "The source reported an error"),
-        ]
-      : tone === "new"
-        ? [account.label, "No reading yet: the account was just added."]
-        : [account.label, "No usage limits reported for this plan."];
-  return (
-    <div className="flex min-h-5 min-w-0 items-center gap-2">
-      {showLabel ? (
-        <span
-          className="max-w-28 shrink-0 truncate font-medium"
-          title={account.label}
+    <>
+      <span className="flex h-[3.625rem] items-end justify-center">
+        <Ring
+          size={BIG.size}
+          stroke={BIG.stroke}
+          percent={tile.usedPercent}
+          tone={tone}
         >
-          {account.label}
-        </span>
-      ) : null}
-      <Tip lines={lines}>
-        <span
-          tabIndex={0}
-          aria-label={tipLabel(lines)}
-          className={cn(
-            "flex min-w-0 items-center gap-1",
-            tone === "warning"
-              ? "text-warning"
-              : tone === "new"
-                ? "italic text-subtle-foreground"
-                : "text-muted-foreground",
-            FOCUS_RING,
-          )}
-        >
-          {tone === "warning" ? (
-            <Icon
-              name="AlertTriangle"
-              aria-hidden="true"
-              className="size-3 shrink-0"
-            />
-          ) : null}
-          <span className="truncate">{text}</span>
-        </span>
-      </Tip>
-    </div>
-  );
-}
-
-function BudgetLine({
-  account,
-  window,
-  label,
-  now,
-}: {
-  account: GroupedAccount;
-  window: GroupedWindow;
-  label: string;
-  now: number;
-}) {
-  const lines = budgetTip(account, window, now);
-  const slot: CompositeSlot = {
-    account,
-    window,
-    kind: window.full ? "full" : "open",
-    reason: null,
-  };
-  return (
-    <div className="grid min-h-5 grid-cols-[2.75rem_minmax(0,1fr)_auto] items-center gap-2">
-      <span
-        className="truncate font-medium text-sidebar-foreground"
-        title={label}
-      >
-        {label}
-      </span>
-      <span className="flex h-1.5">
-        <Slot slot={slot} rowShort={window.short} now={now} />
-      </span>
-      <Tip lines={lines}>
-        <span
-          tabIndex={0}
-          aria-label={tipLabel(lines)}
-          className={cn(
-            "whitespace-nowrap tabular-nums text-muted-foreground",
-            FOCUS_RING,
-          )}
-        >
-          <b
+          <span
+            data-ring-big=""
             className={cn(
-              "font-semibold",
-              window.full ? "text-destructive" : "text-sidebar-foreground",
-              account.stale && "text-muted-foreground",
+              "text-xs",
+              account.stale ? "text-muted-foreground" : TONE_TEXT[tone],
             )}
           >
             {account.stale ? "~" : ""}
-            {budgetText(window).split(" of ")[0]}
-          </b>
-          {window.cost === null
-            ? ""
-            : ` of ${budgetText(window).split(" of ")[1]}`}
+            {wholeUsd(left)}
+          </span>
+          <span className="text-[0.59375rem] font-medium text-muted-foreground">
+            left
+          </span>
+        </Ring>
+      </span>
+      <BottomLine
+        text={
+          today === null
+            ? `of ${formatUsdCents(budget.cost.limitUsdCents, false)}`
+            : `today ${formatUsdCents(today.cost.usedUsdCents, true)}`
+        }
+      />
+    </>
+  );
+}
+
+function ProblemBody({
+  tile,
+}: {
+  tile: Extract<UsageTile, { kind: "problem" }>;
+}) {
+  return (
+    <>
+      <span className="flex h-[3.625rem] items-end justify-center">
+        <Ring
+          size={BIG.size}
+          stroke={BIG.stroke}
+          percent={0}
+          tone="neutral"
+          dashed
+        >
+          <span className="text-base text-warning">!</span>
+        </Ring>
+      </span>
+      <span className="flex h-4 max-w-full items-center justify-center">
+        <span className="flex min-w-0 items-center gap-0.5 truncate rounded bg-warning/15 px-1.5 text-[0.65625rem] font-medium leading-4 text-warning">
+          <Icon
+            name="AlertTriangle"
+            aria-hidden="true"
+            className="size-2.5 shrink-0"
+          />
+          <span className="truncate">{tile.action}</span>
         </span>
-      </Tip>
+      </span>
+    </>
+  );
+}
+
+function EmptyBody({ tile }: { tile: Extract<UsageTile, { kind: "empty" }> }) {
+  return (
+    <>
+      <span className="flex h-[3.625rem] items-end justify-center">
+        <Ring
+          size={BIG.size}
+          stroke={BIG.stroke}
+          percent={0}
+          tone="neutral"
+          dashed
+        >
+          <span className="text-base text-muted-foreground">–</span>
+        </Ring>
+      </span>
+      <BottomLine
+        text={tile.reason === "new" ? "no reading yet" : "no limits"}
+      />
+    </>
+  );
+}
+
+export function tileName(label: string): string {
+  const at = label.indexOf("@");
+  return at > 0 ? label.slice(0, at) : label;
+}
+
+function Tile({ tile, now }: { tile: UsageTile; now: number }) {
+  const { account, provider } = tile;
+  const lines = tileTip(tile, now);
+  const full = (tile.kind === "quota" || tile.kind === "budget") && tile.full;
+  return (
+    <Tip lines={lines}>
+      <div
+        role="listitem"
+        tabIndex={0}
+        aria-label={tipLabel(lines)}
+        data-usage-tile={tile.kind}
+        data-usage-tile-full={full ? "" : undefined}
+        className={cn(
+          "flex min-w-0 flex-col items-center gap-1 rounded-lg px-0.5 py-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring",
+          full ? "bg-destructive/10" : "bg-sidebar-accent/70",
+        )}
+      >
+        <span className="flex h-4 max-w-full min-w-0 items-center justify-center gap-1">
+          <ProviderIcon
+            providerKind="agent"
+            provider={{ ...provider, id: provider.providerId }}
+            fallback="Bot"
+            className="size-3 shrink-0 text-muted-foreground"
+          />
+          <span className="truncate font-semibold text-sidebar-foreground">
+            {tileName(account.label)}
+          </span>
+          {account.planLabel === null ? null : (
+            <span className="shrink-0 rounded-sm bg-sidebar-border/70 px-1 py-0.5 text-[0.5625rem] font-medium leading-none text-muted-foreground">
+              {account.planLabel}
+            </span>
+          )}
+        </span>
+        {tile.kind === "quota" ? (
+          <QuotaBody tile={tile} now={now} />
+        ) : tile.kind === "budget" ? (
+          <BudgetBody tile={tile} />
+        ) : tile.kind === "problem" ? (
+          <ProblemBody tile={tile} />
+        ) : (
+          <EmptyBody tile={tile} />
+        )}
+      </div>
+    </Tip>
+  );
+}
+
+function Legend() {
+  return (
+    <div
+      aria-hidden="true"
+      className="flex items-center justify-center gap-2.5 pt-2 text-[0.625rem] text-muted-foreground"
+    >
+      <span className="flex items-center gap-1">
+        <i className="block size-3 rounded-full border-2 border-sidebar-border" />
+        7d
+      </span>
+      <span className="flex items-center gap-1">
+        <i className="block size-[0.5625rem] rounded-full border-[1.5px] border-sidebar-border" />
+        5h
+      </span>
+      <span className="flex items-center gap-1">
+        <i className="block h-0.5 w-3 rounded-full bg-muted-foreground" />
+        even pace
+      </span>
     </div>
   );
 }
 
-function BudgetSectionView({
-  section,
-  expanded,
-  onToggle,
+export function UsageTiles({
+  tiles,
   now,
 }: {
-  section: BudgetSection;
-  expanded: boolean;
-  onToggle: () => void;
+  tiles: UsageTile[];
   now: number;
 }) {
+  if (tiles.length === 0) return null;
   return (
-    <section
-      aria-label="API keys"
-      data-usage-section="api-keys"
-      className="border-t border-sidebar-border py-2 first:border-t-0"
-    >
-      <SectionHeader
-        icon={
-          <Icon name="Lock" aria-hidden="true" className="size-3.5 shrink-0" />
-        }
-        name="API keys"
-        staleAccount={oldestStale(section.accounts)}
-        count={null}
-        expanded={expanded}
-        onToggle={onToggle}
-        now={now}
-      />
-      {section.accounts.map((account) => {
-        const window = budgetWindow(account);
-        if (window === null) {
-          const lines = budgetErrorTip(account);
-          return (
-            <div
-              key={account.id}
-              className="grid min-h-5 grid-cols-[2.75rem_minmax(0,1fr)] items-center gap-2"
-            >
-              <span className="truncate font-medium" title={account.label}>
-                {account.label}
-              </span>
-              <Tip lines={lines}>
-                <span
-                  tabIndex={0}
-                  aria-label={tipLabel(lines)}
-                  className={cn(
-                    "flex min-w-0 items-center gap-1",
-                    account.state === "new"
-                      ? "italic text-subtle-foreground"
-                      : "text-warning",
-                    FOCUS_RING,
-                  )}
-                >
-                  {account.state === "new" ? null : (
-                    <Icon
-                      name="AlertTriangle"
-                      aria-hidden="true"
-                      className="size-3 shrink-0"
-                    />
-                  )}
-                  <span className="truncate">
-                    {account.state === "new"
-                      ? "No reading yet"
-                      : `Budget unavailable · ${account.message ?? "error"}`}
-                  </span>
-                </span>
-              </Tip>
-            </div>
-          );
-        }
-        const others = account.windows.filter(
-          (item) => item.cost !== null && item !== window,
-        );
-        return (
-          <div key={account.id}>
-            <BudgetLine
-              account={account}
-              window={window}
-              label={account.label}
-              now={now}
-            />
-            {expanded
-              ? others.map((item) => (
-                  <BudgetLine
-                    key={item.key}
-                    account={account}
-                    window={item}
-                    label={item.short}
-                    now={now}
-                  />
-                ))
-              : null}
-            {expanded ? (
-              <div className="pl-[3.25rem] text-subtle-foreground">
-                {window.short}: {windowResetLine(window, now)}
-              </div>
-            ) : null}
-          </div>
-        );
-      })}
-    </section>
-  );
-}
-
-export function UsageSections({
-  sections,
-  now,
-  initialExpanded = [],
-}: {
-  sections: UsageSection[];
-  now: number;
-  initialExpanded?: readonly string[];
-}) {
-  const [expanded, setExpanded] = useState<ReadonlySet<string>>(
-    () => new Set(initialExpanded),
-  );
-  const toggle = (key: string) =>
-    setExpanded((current) => {
-      const next = new Set(current);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return next;
-    });
-  return (
-    <div className="text-2xs">
-      {sections.map((section) =>
-        section.kind === "quota" ? (
-          <QuotaSectionView
-            key={section.key}
-            section={section}
-            expanded={expanded.has(section.key)}
-            onToggle={() => toggle(section.key)}
-            now={now}
-          />
-        ) : (
-          <BudgetSectionView
-            key={section.key}
-            section={section}
-            expanded={expanded.has(section.key)}
-            onToggle={() => toggle(section.key)}
-            now={now}
-          />
-        ),
-      )}
+    <div className="py-1.5 text-2xs">
+      <div
+        role="list"
+        aria-label="Accounts"
+        className="grid grid-cols-3 gap-1.5"
+      >
+        {tiles.map((tile) => (
+          <Tile key={tile.key} tile={tile} now={now} />
+        ))}
+      </div>
+      <Legend />
     </div>
   );
 }
