@@ -65,7 +65,9 @@ export type HubPrincipal = { kind: "host"; hostId: string } | PassPrincipal;
 export interface HubEgress {
   fetchFor(account: Account): typeof fetch;
   canEgress(account: Account): boolean;
+  refusal(account: Account): string | null;
   laneOf(accountId: string): string | null;
+  warn(message: string): void;
 }
 
 export interface HubPasses {
@@ -316,10 +318,9 @@ export class AccountPoolHub {
     ) {
       throw new Error("Ping requires an enabled local Claude account.");
     }
-    if (!this.options.egress.canEgress(account))
-      throw new Error(
-        "Ping refused: egress is required and this account has no egress lane.",
-      );
+    const refusal = this.options.egress.refusal(account);
+    if (refusal !== null)
+      throw new Error(`Ping refused: this account cannot be contacted, ${refusal}.`);
     const signal = AbortSignal.any([
       AbortSignal.timeout(30_000),
       this.stopped.signal,
@@ -727,7 +728,9 @@ export class AccountPoolHub {
           ...quotaFields,
           inFlight: this.inFlightByAccount.get(account.id) ?? 0,
           egressProxy: this.options.egress.laneOf(account.id),
-          status: accountStatus(account, quota, settings.switchThreshold, now),
+          status: this.options.egress.canEgress(account)
+            ? accountStatus(account, quota, settings.switchThreshold, now)
+            : "no-egress-lane",
         };
       }),
     };
@@ -1992,13 +1995,11 @@ export class AccountPoolHub {
     family: ModelFamily,
     threshold = this.options.getSettings().switchThreshold,
   ): RetryAvailability {
-    if (!accounts.some((account) => account.enabled))
-      return { kind: "unavailable", reason: "no-enabled-account" };
     const enabled = accounts.filter(
       (account) => account.enabled && this.options.egress.canEgress(account),
     );
     if (enabled.length === 0)
-      return { kind: "unavailable", reason: "no-egress-lane" };
+      return { kind: "unavailable", reason: "no-enabled-account" };
     const now = this.options.now();
     const resets: number[] = [];
     let unknown = false;
@@ -2037,9 +2038,13 @@ export class AccountPoolHub {
 
   private connectionFailure(account: Account, adapter: ProviderAdapter): string {
     const lane = this.options.egress.laneOf(account.id);
-    return lane === null
-      ? "Account Pooler could not reach " + adapter.upstreamName + "."
-      : `Account Pooler could not reach ${adapter.upstreamName} through egress lane ${lane}: no account with a working egress lane answered, and the request was not sent directly.`;
+    if (lane === null)
+      return "Account Pooler could not reach " + adapter.upstreamName + ".";
+    const message = `Account Pooler could not reach ${adapter.upstreamName} through egress lane ${lane}: no account with a working egress lane answered, and the request was not sent directly.`;
+    this.options.egress.warn(
+      `Account Pooler ${adapter.provider} account ${account.id} could not connect through egress lane ${lane}; the request was not sent directly.`,
+    );
+    return message;
   }
 
   private noEligibleResponse(
@@ -2053,15 +2058,19 @@ export class AccountPoolHub {
         "Account Pooler has no enabled account",
       );
     }
-    if (
-      !accounts.some(
-        (account) => account.enabled && this.options.egress.canEgress(account),
-      )
-    ) {
-      return adapter.errorResponse(
-        503,
-        "Account Pooler has no account with a working egress lane: egress is required and no enabled account has a lane. The request was not sent.",
-      );
+    const enabled = accounts.filter((account) => account.enabled);
+    if (!enabled.some((account) => this.options.egress.canEgress(account))) {
+      const causes = [
+        ...new Set(
+          enabled.map(
+            (account) =>
+              this.options.egress.refusal(account) ?? "it cannot be contacted",
+          ),
+        ),
+      ];
+      const message = `Account Pooler has no account with a working egress lane: for every enabled ${adapter.provider} account, ${causes.join("; or ")}. The request was not sent.`;
+      this.options.egress.warn(message);
+      return adapter.errorResponse(503, message);
     }
     const now = this.options.now();
     const availability = this.accountAvailability(accounts, family);

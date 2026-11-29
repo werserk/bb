@@ -421,7 +421,9 @@ export function createAccountPoolPlugin(
       egress: {
         fetchFor: (account) => egress.fetchFor(account),
         canEgress: (account) => egressStore.canEgress(account.id),
+        refusal: (account) => egressStore.refusal(account.id),
         laneOf: (accountId) => egressStore.laneOf(accountId),
+        warn: (message) => bb.log.warn(message),
       },
       parentFetch: upstreamFetch,
       now,
@@ -689,6 +691,7 @@ export function createAccountPoolPlugin(
     );
     const canServe = async (provider: PoolProvider): Promise<boolean> => {
       if (!(await operations.isRoutingEnabled(provider))) return false;
+      if (egressStore.mode() === "required") return true;
       if (proxyingParent() !== null && availability !== null) {
         return (await availability.get())[provider];
       }

@@ -141,6 +141,11 @@ async function startPool(
     seed?: Record<string, unknown>;
     env?: NodeJS.ProcessEnv;
     laneDown?: boolean;
+    parentDown?: boolean;
+    prepare?: (
+      store: AccountStore,
+      kv: ReturnType<typeof createFakePluginHost>["bb"]["storage"]["kv"],
+    ) => Promise<void>;
   } = {},
 ) {
   const dataDir = await mkdtemp(path.join(tmpdir(), "bb-pool-egress-"));
@@ -164,8 +169,22 @@ async function startPool(
         target: `${url.host}${url.pathname}`,
         credential: credential(init),
       });
+      if (options.parentDown && url.host === "parent.example")
+        throw new TypeError("fetch failed");
       return respond(url, init);
     };
+  const secretsDir = path.join(
+    host.bb.server.experimental_dataDir,
+    "plugins",
+    host.bb.pluginId,
+    "secrets",
+    "accounts",
+  );
+  if (options.prepare !== undefined) {
+    const early = new AccountStore(host.bb.storage.kv, secretsDir);
+    await early.initialize();
+    await options.prepare(early, host.bb.storage.kv);
+  }
   await createAccountPoolPlugin({
     fetch: record(null),
     createLaneFetch: (proxyUrl) => {
@@ -209,16 +228,7 @@ async function startPool(
   const rpc = (method: string, input: unknown) =>
     host.harness.behavior.callRpc(method, input);
   const cli = (...args: string[]) => host.harness.behavior.runCli(args);
-  const accountStore = new AccountStore(
-    host.bb.storage.kv,
-    path.join(
-      host.bb.server.experimental_dataDir,
-      "plugins",
-      host.bb.pluginId,
-      "secrets",
-      "accounts",
-    ),
-  );
+  const accountStore = new AccountStore(host.bb.storage.kv, secretsDir);
   return {
     host,
     sent,
@@ -445,7 +455,7 @@ describe("per-account egress routing", () => {
     expect(pool.sent.every((entry) => entry.via === LANE_A)).toBe(true);
     for (const id of [laneless.id, oauth.id]) {
       const summary = await pool.summary(id);
-      expect(summary.status).toBe("ready");
+      expect(summary.status).toBe("no-egress-lane");
       expect(summary.egressProxy).toBeNull();
       expect(summary.lastUsedAt).toBeNull();
     }
@@ -472,7 +482,7 @@ describe("per-account egress routing", () => {
     );
     expect(await retry.json()).toEqual({
       kind: "unavailable",
-      reason: "no-egress-lane",
+      reason: "no-enabled-account",
     });
     const availability = await pool.host.harness.behavior.fetchHttp(
       "GET",
@@ -481,7 +491,7 @@ describe("per-account egress routing", () => {
     );
     expect(await availability.json()).toMatchObject({ claude: true });
     expect(pool.sent).toEqual([]);
-    expect((await pool.summary(laneless.id)).status).toBe("ready");
+    expect((await pool.summary(laneless.id)).status).toBe("no-egress-lane");
   });
 
   it("names the egress lane when a laned account cannot connect", async () => {
@@ -520,6 +530,105 @@ async function claudeLogin(pool: Pool, egressProxy: string | null) {
     }),
   );
 }
+
+const PARENT_ENV = {
+  [PARENT_URL_ENV]: PARENT_URL,
+  [PARENT_TOKEN_ENV]: "p".repeat(43),
+};
+
+function routed(env: Record<string, unknown>): boolean {
+  return (
+    typeof env.ANTHROPIC_BASE_URL === "object" &&
+    typeof env.ANTHROPIC_AUTH_TOKEN === "string" &&
+    env.ANTHROPIC_AUTH_TOKEN !== ""
+  );
+}
+
+describe("strict routing under required", () => {
+  it("keeps the pool route when the parent is down and fails with a pool error", async () => {
+    const pool = await startPool({ env: PARENT_ENV, parentDown: true });
+    await pool.setMode("required");
+    await pool.serve();
+    const env = await pool.env();
+    expect(routed(env)).toBe(true);
+    const token = await poolToken(pool, "claude-code");
+    const result = await pool.send("/v1/messages", token);
+    expect(result.status).toBe(502);
+    expect(
+      pool.sent.every(
+        (entry) => entry.via === null && entry.target.startsWith("parent.example"),
+      ),
+    ).toBe(true);
+    expect(targets(pool.sent, null)).toContain("parent.example/v1/messages");
+  });
+
+  it("falls back to the machine login when the parent is down while optional", async () => {
+    const pool = await startPool({ env: PARENT_ENV, parentDown: true });
+    await pool.serve();
+    const env = await pool.env();
+    expect(routed(env)).toBe(false);
+    expect(env.ANTHROPIC_BASE_URL).toBe("");
+    expect(env.ANTHROPIC_AUTH_TOKEN).toBe("");
+  });
+
+  it("keeps the pool route with no local account and answers 503", async () => {
+    const pool = await startPool();
+    await pool.setMode("required");
+    await pool.serve();
+    expect(routed(await pool.env())).toBe(true);
+    const result = await pool.send(
+      "/v1/messages",
+      await poolToken(pool, "claude-code"),
+    );
+    expect(result.status).toBe(503);
+    expect(pool.sent).toEqual([]);
+  });
+
+  it("does not route a pool with no account while optional", async () => {
+    const pool = await startPool();
+    await pool.serve();
+    expect(routed(await pool.env())).toBe(false);
+  });
+
+  it("names an unreadable lane under optional instead of blaming required", async () => {
+    let id = "";
+    const pool = await startPool({
+      prepare: async (store, kv) => {
+        const account = await store.add(
+          {
+            provider: "claude",
+            kind: "api-key",
+            label: "unreadable lane",
+            email: null,
+            accountUuid: null,
+            subscriptionType: null,
+            rateLimitTier: null,
+            enabled: true,
+            priority: 100,
+          },
+          { kind: "api-key", apiKey: "sk-synthetic-unreadable" },
+        );
+        id = account.id;
+        await kv.set(`egress-lane:${account.id}`, "ftp://127.0.0.1:21");
+      },
+    });
+    await pool.serve();
+    expect((await pool.summary(id)).status).toBe("no-egress-lane");
+    const ping = pool.rpc("account.ping", { id, diagnostic: true });
+    await expect(ping).rejects.toThrow(/unreadable/u);
+    await expect(
+      pool.rpc("account.ping", { id, diagnostic: true }),
+    ).rejects.not.toThrow(/required/u);
+    const result = await pool.send(
+      "/v1/messages",
+      await poolToken(pool, "claude-code"),
+    );
+    expect(result.status).toBe(503);
+    expect(result.body).toContain("stored egress lane is unreadable");
+    expect(result.body).not.toContain("egress is required");
+    expect(pool.sent).toEqual([]);
+  });
+});
 
 describe("egress for logins and adds", () => {
   it("carries a Claude login's lane from start to the first usage read", async () => {

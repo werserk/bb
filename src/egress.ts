@@ -83,9 +83,16 @@ export class EgressStore {
   }
 
   canEgress(accountId: string): boolean {
+    return this.refusal(accountId) === null;
+  }
+
+  refusal(accountId: string): string | null {
     const lane = this.lanes.get(accountId);
-    if (lane?.kind === "invalid") return false;
-    return this.currentMode === "optional" || lane !== undefined;
+    if (lane?.kind === "invalid")
+      return "its stored egress lane is unreadable; set it again with `bb pool account egress <id> <http://host:port|none>`";
+    if (lane === undefined && this.currentMode === "required")
+      return "egress is required and it has no egress lane";
+    return null;
   }
 
   async setLane(accountId: string, proxyUrl: string | null): Promise<void> {

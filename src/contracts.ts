@@ -262,6 +262,7 @@ export const accountSummarySchema = accountSchema.extend({
     "error",
     "access-blocked",
     "verification-required",
+    "no-egress-lane",
   ]),
 });
 

@@ -12,7 +12,6 @@ export const retryAvailabilitySchema = z.discriminatedUnion("kind", [
     kind: z.literal("unavailable"),
     reason: z.enum([
       "no-enabled-account",
-      "no-egress-lane",
       "authentication",
       "reset-unknown",
       "source-unavailable",

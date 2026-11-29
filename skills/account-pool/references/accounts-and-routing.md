@@ -171,10 +171,15 @@ bb pool config set egress required   # or optional (the default)
 read already uses the lane; a login carries its lane from start to finish.
 Under `required`, an account without a lane is never contacted: it is not
 selected, polled, pinged or marked in error, and a login or add without
-`--egress` is refused. Threads stay routed to the pool even when no account has
-a lane; requests then fail with "no account with a working egress lane" and
-retry availability reports `no-egress-lane`, so threads never fall back to the
-machine's own login. `account list`, `status` and `config` show each lane and
+`--egress` is refused. Such an account, and one whose stored lane is
+unreadable (refused in either mode), shows the status `no-egress-lane`.
+Routing is strict under `required`: a provider whose routing is on stays routed
+to the pool even when the pool cannot serve it (no laned account, no account at
+all, or a parent pool that is down), so threads never fall back to the
+machine's own login. Requests then fail with HTTP 503 "no account with a
+working egress lane" ("no enabled account" when there is none) or HTTP 502 for an unreachable lane or parent, and retry
+availability reports `no-enabled-account`. Turn a provider off with
+`bb pool routing <claude|codex> --off` to let its threads use their own login. `account list`, `status` and `config` show each lane and
 the mode (`--json`: `egressProxy` per account, `egress.mode`,
 `egress.sharedLanes`) and warn when accounts share a lane. The Claude sign-in
 page and the Codex device page open in the owner's browser and see its IP, not

@@ -150,6 +150,8 @@ describe("EgressStore", () => {
     expect(await kv.get("egress-mode")).toBe("required");
     expect(store.canEgress(ACCOUNT_A)).toBe(true);
     expect(store.canEgress(ACCOUNT_B)).toBe(false);
+    expect(store.refusal(ACCOUNT_B)).toMatch(/egress is required/u);
+    expect(store.refusal(ACCOUNT_A)).toBeNull();
     await store.setMode("optional");
     expect(store.canEgress(ACCOUNT_B)).toBe(true);
   });
@@ -164,6 +166,7 @@ describe("EgressStore", () => {
     expect(store.canEgress(ACCOUNT_A)).toBe(false);
     expect(store.canEgress(ACCOUNT_B)).toBe(false);
     expect(store.laneOf(ACCOUNT_A)).toBeNull();
+    expect(store.refusal(ACCOUNT_A)).toMatch(/unreadable/u);
     expect(warnings).toHaveLength(3);
   });
 
@@ -173,6 +176,9 @@ describe("EgressStore", () => {
     });
     expect(store.mode()).toBe("optional");
     expect(store.canEgress(ACCOUNT_A)).toBe(false);
+    expect(store.refusal(ACCOUNT_A)).toMatch(/unreadable/u);
+    expect(store.refusal(ACCOUNT_A)).not.toMatch(/required/u);
+    expect(store.refusal(ACCOUNT_B)).toBeNull();
   });
 });
 

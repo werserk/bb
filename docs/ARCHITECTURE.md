@@ -24,7 +24,9 @@ cached undici `ProxyAgent` per lane URL (destroyed on dispose), the machine's
 own transport when the account has no lane and the mode is `optional`, or a
 rejecting fetch otherwise. The hub has no generic fetch: per-account calls use
 `fetchFor`, parent calls `parentFetch`. Logins use `fetchVia(lane)` with the lane
-carried from start to complete. egress-contract.ts holds the lane URL rule and
+carried from start to complete. Under `required`, server.ts `canServe` is
+`isRoutingEnabled` alone, so the env hook, provider health and `/availability`
+keep routing to the pool and failures stay pool errors. egress-contract.ts holds the lane URL rule and
 schemas, egress-cli.ts and egress-rpc.ts the commands; contract and rules in
 ../PLUGIN_OVERVIEW.md (Per-account egress).
 GET /models selects Claude and maps to upstream /v1/models. GET /v1/models

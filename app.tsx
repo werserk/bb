@@ -261,6 +261,8 @@ function statusPresentation(
   }
   if (account.status === "error")
     return { label: "Error", dot: "bg-destructive" };
+  if (account.status === "no-egress-lane")
+    return { label: "No egress lane", dot: "bg-warning" };
   return { label: "Ready", dot: "bg-success" };
 }
 function tier(account: AccountSummary): string {
