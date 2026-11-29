@@ -867,6 +867,12 @@ export function createAccountPoolPlugin(
           reason:
             "Claude Code otherwise sends error reports directly, bypassing the hub and leaving from this machine's address",
         },
+        {
+          name: "CLAUDE_CODE_GB_DISK_CACHE_WHEN_TELEMETRY_OFF",
+          value: "1",
+          reason:
+            "With telemetry off Claude Code downloads no feature flags; this keeps the flags this machine last downloaded",
+        },
         ...(await subscriptionCacheEntries()),
         ...projectHeaderEntries(projectId),
       ]),

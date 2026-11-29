@@ -49,8 +49,12 @@ window instead of the 200k fallback for custom base URLs, and
 `DISABLE_TELEMETRY=1` and `DISABLE_ERROR_REPORTING=1`, so it sends no telemetry
 or error reports that would bypass the hub and leave from the machine's own
 address. Like any of these switches, `DISABLE_TELEMETRY` also stops Claude Code
-from downloading its feature flags, so flag-gated features are off in pooled
-threads. `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` is not set: it would also
+from downloading its feature flags, so Claude Code also receives
+`CLAUDE_CODE_GB_DISK_CACHE_WHEN_TELEMETRY_OFF=1`: pooled threads use the flags
+cached in that machine's `~/.claude.json` from its last download. Only a Claude
+Code session with telemetry on refreshes that cache; with no such session, the
+flags stay as last downloaded, and a machine that never downloaded them runs
+with the built-in defaults. `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` is not set: it would also
 turn off auto-update, plugin marketplace downloads and several other features.
 One direct call to api.anthropic.com remains at start.
 Codex receives `CODEX_OPENAI_BASE_URL` and the secret
