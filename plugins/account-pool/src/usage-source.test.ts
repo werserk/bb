@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { usagePlan, usageReading, usageWindowLabel } from "./usage-source.js";
+import {
+  usageAccounts,
+  usagePlan,
+  usageReading,
+  usageWindowLabel,
+} from "./usage-source.js";
 
 describe("usage presentation labels", () => {
   it("names known windows consistently and retains other durations", () => {
@@ -97,5 +102,17 @@ describe("usage reading", () => {
         },
       ],
     });
+  });
+});
+
+describe("usage accounts", () => {
+  it("lists only enabled subscription accounts", () => {
+    expect(
+      usageAccounts([
+        { id: "a", kind: "oauth" as const, enabled: true },
+        { id: "b", kind: "oauth" as const, enabled: false },
+        { id: "c", kind: "api-key" as const, enabled: true },
+      ]).map((account) => account.id),
+    ).toEqual(["a"]);
   });
 });
