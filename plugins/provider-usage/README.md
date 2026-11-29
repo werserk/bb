@@ -1,30 +1,45 @@
 # Provider usage
 
 Shows usage from enabled usage-source plugins in the sidebar footer's **Usage**
-popover. The popover has one section per provider across every machine and shared
-source (such as Account Pooler). Each section shows one composite bar per window
-(five-hour, weekly and any other all-models window), with one equal slot per
-account: a full slot is red, an account with no reading is dashed, and a stale
-reading is hatched with a `~` and its age. The right side shows open/total
-accounts and the nearest reset, or a red clock for the next full account to
-return. The section header counts ready accounts and names new and unavailable
-ones. Per-account rows (plan, per-window values, model windows such as
-Weekly · Fable, and spend windows) stay collapsed until the section is
-expanded. Every slot, count and reset has a tooltip (300 ms on hover, immediate
-on keyboard focus; Escape closes only the tooltip).
+popover: a grid of tiles, three per row, one per account across every machine
+and shared source (such as Account Pooler), ordered by provider and then by
+account. A tile shows the provider icon, the account name (the email's local
+part) and its plan. Its big ring shows the weekly window, or the most used
+all-models window when there is no weekly one (with that window's short name
+under the percent). Inside it, a thin even-pace arc shows how much of the
+window has elapsed (five-hour, daily and weekly windows, including custom
+windows whose label names one of these lengths; none for unknown lengths, a
+missing reset or a full window). A small ring shows the five-hour window when
+it is not already the big one. Rings are neutral below 90 %, amber from 90 %
+and red when full. A tile is full when any of its rings is full: it is tinted
+red and its bottom line says when it is back (the later reset when both are
+full); otherwise the bottom line shows the big window's reset. A legend names
+7d, 5h and even pace.
 
-Providers that report only dollar budgets are collected under **API keys** with
-a budget bar; a provider that also reports percent windows keeps them in its own
-section. A source that has never produced a reading is listed last with its
-error. Account states: ready, full (an all-models window at 100 % whose reset
-has not passed), new (no first reading: a source reports `ok` with no windows
-and a null `observedAt`) and unavailable (signed out of a shared account,
-expired, or a failed collection). Host entries that are signed out or not
-installed are hidden; expired and failing host entries are shown as errors.
-A source whose resource list fails shows a compact error line, even when other
-sources work. Failed refreshes keep the last measurements with a retry notice,
-and unavailable usage is never shown as 0 %. Readings older than 15 minutes
-(three missed five-minute pool refreshes) are marked stale.
+Providers that report only dollar budgets get a budget tile: the ring is the
+budget used, the centre shows what is left, and the bottom line shows today's
+spend when a daily cost window exists (the budget itself or another one),
+otherwise the limit. Unavailable accounts show a dashed ring with `!` and a
+short action chip: **Sign in** for a signed-out or expired account, the HTTP
+code and **Fix** when the message names an HTTP status, **Key · Fix** for a
+shared key source without an account identity (never Sign in), else **Fix**.
+An account with no first reading shows a dashed `–` ring and "no reading yet";
+an observed account that reports no limits says so. Every tile has a tooltip
+(300 ms on hover, immediate on keyboard focus; Escape closes only the tooltip)
+with every window's percent or dollars and reset, the error and any failure
+or staleness.
+
+Account states: ready, full (an all-models window at 100 % whose reset has
+not passed), new (no first reading: a source reports `ok` with no windows and a
+null `observedAt`) and unavailable (signed out of a shared account, expired, or
+a failed collection). Disabled pool accounts are not published by Account
+Pooler and never appear. Host entries that are signed out or not installed are
+hidden; expired and failing host entries are shown as errors. A source whose
+resource list fails shows a compact error line, even when other sources work.
+Failed refreshes keep the last measurements with a retry notice, and
+unavailable usage is never shown as 0 %. Readings older than 15 minutes (three
+missed five-minute pool refreshes) are stale: both ring percentages get a `~`
+and the header shows their age.
 
 Settings → Installed plugins → Provider usage contains the usage page, using its
 full-size provider groups with email-labeled accounts and fetching only resources
