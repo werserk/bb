@@ -23,7 +23,6 @@ import {
 
 const REFRESH_FAILED_MESSAGE = "Usage could not be refreshed.";
 
-/** A per-account error state reported by the source, safe to display. */
 class UsageSourceError extends Error {}
 
 interface SourceResult {
@@ -174,7 +173,6 @@ export default function providerUsagePlugin(bb: BbPluginApi): void {
     string,
     { value: UsageMeasurement; loadedAt: number }
   >();
-  // Why the latest refresh of a resource failed; the last good measurement stays.
   const failures = new Map<string, string>();
   const pending = new Map<
     string,

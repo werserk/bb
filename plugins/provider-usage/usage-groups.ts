@@ -6,30 +6,14 @@ import type {
   UsageWindowKind,
 } from "./usage-schema.js";
 
-/**
- * Pure grouping for the footer popover (mockup D): one section per provider
- * across every machine and source, one slot per account in each composite
- * window. No React, no clock: `now` is passed in.
- */
-
-/**
- * A measurement older than this is drawn as stale. Account Pooler's hub
- * refreshes pooled usage every 5 minutes; 15 minutes is three missed cycles,
- * so a healthy pool never trips it, while a stopped hub shows within one
- * popover refresh. Shorter would flag normal jitter, longer hides an outage
- * for a large share of a five-hour window.
- */
 export const STALE_AFTER_MS = 15 * 60_000;
 
-/** Composite windows: all-models five-hour and weekly. */
 const COMPOSITE_KINDS = ["five-hour", "weekly"] as const;
 
 export type AccountState = "ready" | "full" | "new" | "error";
 
 export interface GroupedWindow {
-  /** Stable key: kind (or label) plus model. */
   key: string;
-  /** Short label: 5h, 7d, 1d, 30d, or the source label. */
   short: string;
   label: string;
   kind: UsageWindowKind;
@@ -46,17 +30,12 @@ export interface GroupedAccount {
   label: string;
   planLabel: string | null;
   state: AccountState;
-  /** The measurement is older than the stale threshold. */
   stale: boolean;
-  /** Age of the measurement in ms, or null when never observed. */
   ageMs: number | null;
   observedAt: number | null;
   scope: "shared" | "host";
-  /** Human reason for the error state, or a failed refresh over kept data. */
   message: string | null;
-  /** When a full account is back (latest reset among its full windows). */
   backAt: string | null;
-  /** Every window the account reports. */
   windows: GroupedWindow[];
 }
 
@@ -66,7 +45,6 @@ export interface CompositeSlot {
   account: GroupedAccount;
   kind: SlotKind;
   window: GroupedWindow | null;
-  /** Why the slot is empty when `kind` is nodata. */
   reason: "new" | "error" | "not-reported" | null;
 }
 
@@ -77,9 +55,7 @@ export interface CompositeRow {
   slots: CompositeSlot[];
   open: number;
   total: number;
-  /** A full account coming back (earliest), shown red with a clock. */
   nextBack: CompositeSlot | null;
-  /** Otherwise the nearest reset among open slots. */
   nearestReset: CompositeSlot | null;
   stale: boolean;
 }
@@ -90,13 +66,11 @@ export interface QuotaSection {
   providerId: string;
   provider: UsageProvider;
   accounts: GroupedAccount[];
-  /** Composite rows (several accounts) or every all-models window (one). */
   rows: CompositeRow[];
   single: boolean;
   ready: number;
   total: number;
   counts: Record<AccountState, number>;
-  /** Oldest stale age in the section, or null when everything is fresh. */
   staleAgeMs: number | null;
 }
 
@@ -119,9 +93,7 @@ export interface BadgeEntry {
 
 export interface UsageGroups {
   sections: UsageSection[];
-  /** Ready-now counts per quota provider, for a compact badge. */
   badge: BadgeEntry[];
-  /** Oldest stale shared-source measurement, for the header warning. */
   staleAgeMs: number | null;
   staleScope: "shared" | "host" | null;
 }
@@ -137,16 +109,11 @@ function entryScope(
   entry: UsageProvider,
   machine: UsageMachine,
 ): "shared" | "host" {
-  return (
-    entry.scope ?? (machine.id.startsWith("source:") ? "shared" : "host")
-  );
+  return entry.scope ?? (machine.id.startsWith("source:") ? "shared" : "host");
 }
 
-/** Shared entries always count; host entries only with a reading. */
 function shown(candidate: Candidate): boolean {
-  return (
-    candidate.scope === "shared" || candidate.entry.usage?.status === "ok"
-  );
+  return candidate.scope === "shared" || candidate.entry.usage?.status === "ok";
 }
 
 function better(a: Candidate, b: Candidate): Candidate {
@@ -318,7 +285,12 @@ function compositeRow(
     if (window === null)
       return { account, kind: "nodata", window: null, reason: "not-reported" };
     reference ??= window;
-    return { account, kind: window.full ? "full" : "open", window, reason: null };
+    return {
+      account,
+      kind: window.full ? "full" : "open",
+      window,
+      reason: null,
+    };
   });
   if (reference === null) return null;
   const ref: GroupedWindow = reference;
@@ -332,9 +304,7 @@ function compositeRow(
     total: slots.length,
     nextBack: earliest(slots, (slot) => slot.kind === "full"),
     nearestReset: earliest(slots, (slot) => slot.kind === "open"),
-    stale: slots.some(
-      (slot) => slot.account.stale && slot.kind !== "nodata",
-    ),
+    stale: slots.some((slot) => slot.account.stale && slot.kind !== "nodata"),
   };
 }
 
@@ -357,8 +327,11 @@ function quotaSection(
     const account = accounts[0]!;
     for (const window of account.windows) {
       if (window.model !== null || window.cost !== null) continue;
-      const row = compositeRow(window.key, accounts, (candidate) =>
-        candidate.windows.find((item) => item.key === window.key) ?? null,
+      const row = compositeRow(
+        window.key,
+        accounts,
+        (candidate) =>
+          candidate.windows.find((item) => item.key === window.key) ?? null,
       );
       if (row !== null) rows.push(row);
     }
@@ -369,8 +342,6 @@ function quotaSection(
       );
       if (row !== null) rows.push(row);
     }
-    // A provider without five-hour or weekly limits (e.g. one plan-usage
-    // window) still gets one composite row per all-models window it reports.
     if (rows.length === 0) {
       const keys = new Set<string>();
       for (const account of accounts)
@@ -378,8 +349,11 @@ function quotaSection(
           if (window.model === null && window.cost === null)
             keys.add(window.key);
       for (const key of keys) {
-        const row = compositeRow(key, accounts, (account) =>
-          account.windows.find((window) => window.key === key) ?? null,
+        const row = compositeRow(
+          key,
+          accounts,
+          (account) =>
+            account.windows.find((window) => window.key === key) ?? null,
         );
         if (row !== null) rows.push(row);
       }
@@ -422,7 +396,6 @@ export function groupUsage(
         scope: entryScope(entry, machine),
         order: order++,
       });
-  // Merge only on an equal, known provider-issued identity.
   const merged = new Map<string, Candidate>();
   const visible: Candidate[] = [];
   for (const candidate of candidates.filter(shown)) {
@@ -440,13 +413,11 @@ export function groupUsage(
     }
     const winner = better(previous, candidate);
     if (winner !== previous) {
-      // Keep the first position so slots do not jump between refreshes.
       const index = visible.indexOf(previous);
       visible[index] = { ...winner, order: previous.order };
       merged.set(key, visible[index]!);
     }
   }
-  // Shared accounts first (stable pool order), then machine accounts.
   visible.sort(
     (a, b) =>
       Number(a.scope !== "shared") - Number(b.scope !== "shared") ||
@@ -456,17 +427,15 @@ export function groupUsage(
     string,
     { provider: UsageProvider; accounts: GroupedAccount[]; first: number }
   >();
-  for (const candidate of visible) {
+  for (const [position, candidate] of visible.entries()) {
     const account = groupedAccount(candidate, now, staleAfterMs);
     const group = byProvider.get(candidate.entry.providerId);
-    if (group) {
-      group.accounts.push(account);
-      group.first = Math.min(group.first, candidate.order);
-    } else
+    if (group) group.accounts.push(account);
+    else
       byProvider.set(candidate.entry.providerId, {
         provider: candidate.entry,
         accounts: [account],
-        first: candidate.order,
+        first: position,
       });
   }
   const quota: QuotaSection[] = [];
@@ -511,11 +480,13 @@ export function groupUsage(
   };
 }
 
-/** The most constraining spend window of a budget account. */
 export function budgetWindow(account: GroupedAccount): GroupedWindow | null {
   let best: GroupedWindow | null = null;
   for (const window of account.windows)
-    if (window.cost !== null && (best === null || window.usedPercent > best.usedPercent))
+    if (
+      window.cost !== null &&
+      (best === null || window.usedPercent > best.usedPercent)
+    )
       best = window;
   return best;
 }

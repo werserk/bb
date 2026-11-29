@@ -72,9 +72,15 @@ function machine(
 }
 
 const pool = (providers: UsageProvider[]) =>
-  machine("source:pool", providers.map((p) => ({ ...p, scope: "shared" })));
+  machine(
+    "source:pool",
+    providers.map((p) => ({ ...p, scope: "shared" })),
+  );
 const host = (id: string, providers: UsageProvider[]) =>
-  machine(id, providers.map((p) => ({ ...p, scope: "host" })));
+  machine(
+    id,
+    providers.map((p) => ({ ...p, scope: "host" })),
+  );
 
 describe("groupUsage", () => {
   it("builds one section per provider across machines and sources, dropping signed-out machine entries", () => {
@@ -82,13 +88,21 @@ describe("groupUsage", () => {
       {
         machines: [
           host("m4", [
-            entry("m4-claude", "claude-code", ok("h@example.com", [win("weekly", 10, 50)])),
+            entry(
+              "m4-claude",
+              "claude-code",
+              ok("h@example.com", [win("weekly", 10, 50)]),
+            ),
             entry("m4-codex", "codex", { status: "unauthenticated" }),
             entry("m4-x", "acp-x", { status: "not_installed" }),
           ]),
           host("m5", [entry("m5-codex", "codex", null)]),
           pool([
-            entry("p-a", "claude-code", ok("a@example.com", [win("weekly", 20, 40)])),
+            entry(
+              "p-a",
+              "claude-code",
+              ok("a@example.com", [win("weekly", 20, 40)]),
+            ),
             entry("p-b", "codex", ok("b@example.com", [win("weekly", 30, 40)])),
           ]),
         ],
@@ -97,7 +111,6 @@ describe("groupUsage", () => {
     );
     expect(groups.sections.map((s) => s.key)).toEqual(["claude-code", "codex"]);
     const claude = groups.sections[0]!;
-    // Shared accounts first, then machine accounts.
     expect(claude.accounts.map((a) => a.label)).toEqual([
       "a@example.com",
       "h@example.com",
@@ -110,24 +123,37 @@ describe("groupUsage", () => {
       {
         machines: [
           host("m4", [
-            entry("m4", "codex", ok("same@example.com", [win("weekly", 70, 10)]), {
-              accountKey: "openai:acct:1",
-              observedAt: NOW - 30_000,
-            }),
-            entry("m4-unknown", "codex", ok("same@example.com", [win("weekly", 5, 10)])),
+            entry(
+              "m4",
+              "codex",
+              ok("same@example.com", [win("weekly", 70, 10)]),
+              {
+                accountKey: "openai:acct:1",
+                observedAt: NOW - 30_000,
+              },
+            ),
+            entry(
+              "m4-unknown",
+              "codex",
+              ok("same@example.com", [win("weekly", 5, 10)]),
+            ),
           ]),
           pool([
-            entry("pool", "codex", ok("same@example.com", [win("weekly", 60, 10)]), {
-              accountKey: "openai:acct:1",
-              observedAt: NOW - 120_000,
-            }),
+            entry(
+              "pool",
+              "codex",
+              ok("same@example.com", [win("weekly", 60, 10)]),
+              {
+                accountKey: "openai:acct:1",
+                observedAt: NOW - 120_000,
+              },
+            ),
           ]),
         ],
       },
       NOW,
     );
     const accounts = groups.sections[0]!.accounts;
-    // Unknown identity is not merged even with the same email.
     expect(accounts).toHaveLength(2);
     expect(accounts[0]!.windows[0]!.usedPercent).toBe(70);
     expect(accounts[0]!.scope).toBe("host");
@@ -138,11 +164,37 @@ describe("groupUsage", () => {
       {
         machines: [
           pool([
-            entry("d", "claude-code", ok("d@example.com", [win("five-hour", 17, 4), win("weekly", 77, 140)])),
-            entry("c", "claude-code", ok("c@example.com", [win("five-hour", 0, null), win("weekly", 100, 12)])),
-            entry("e", "claude-code", ok("e@example.com", [win("five-hour", 31, 3), win("weekly", 12, 145)])),
+            entry(
+              "d",
+              "claude-code",
+              ok("d@example.com", [
+                win("five-hour", 17, 4),
+                win("weekly", 77, 140),
+              ]),
+            ),
+            entry(
+              "c",
+              "claude-code",
+              ok("c@example.com", [
+                win("five-hour", 0, null),
+                win("weekly", 100, 12),
+              ]),
+            ),
+            entry(
+              "e",
+              "claude-code",
+              ok("e@example.com", [
+                win("five-hour", 31, 3),
+                win("weekly", 12, 145),
+              ]),
+            ),
             entry("f", "claude-code", null, { accountLabel: "f@example.com" }),
-            entry("g", "claude-code", { status: "expired" }, { accountLabel: "g@example.com" }),
+            entry(
+              "g",
+              "claude-code",
+              { status: "expired" },
+              { accountLabel: "g@example.com" },
+            ),
           ]),
         ],
       },
@@ -171,9 +223,34 @@ describe("groupUsage", () => {
       {
         machines: [
           pool([
-            entry("d", "claude-code", ok("d@example.com", [win("five-hour", 17, 4), win("weekly", 77, 140), win("weekly", 100, 140, { model: "fable", label: "Weekly · Fable" })])),
-            entry("c", "claude-code", ok("c@example.com", [win("five-hour", 0, null), win("weekly", 100, 12)])),
-            entry("e", "claude-code", ok("e@example.com", [win("five-hour", 31, 3), win("weekly", 12, 145)])),
+            entry(
+              "d",
+              "claude-code",
+              ok("d@example.com", [
+                win("five-hour", 17, 4),
+                win("weekly", 77, 140),
+                win("weekly", 100, 140, {
+                  model: "fable",
+                  label: "Weekly · Fable",
+                }),
+              ]),
+            ),
+            entry(
+              "c",
+              "claude-code",
+              ok("c@example.com", [
+                win("five-hour", 0, null),
+                win("weekly", 100, 12),
+              ]),
+            ),
+            entry(
+              "e",
+              "claude-code",
+              ok("e@example.com", [
+                win("five-hour", 31, 3),
+                win("weekly", 12, 145),
+              ]),
+            ),
             entry("f", "claude-code", null),
           ]),
         ],
@@ -187,13 +264,22 @@ describe("groupUsage", () => {
       ["7d", 2, 4],
     ]);
     const [five, week] = section.rows;
-    expect(five!.slots.map((s) => s.kind)).toEqual(["open", "open", "open", "nodata"]);
+    expect(five!.slots.map((s) => s.kind)).toEqual([
+      "open",
+      "open",
+      "open",
+      "nodata",
+    ]);
     expect(five!.slots[3]!.reason).toBe("new");
     expect(five!.nextBack).toBeNull();
     expect(five!.nearestReset?.account.id).toBe("e");
-    expect(week!.slots.map((s) => s.kind)).toEqual(["open", "full", "open", "nodata"]);
+    expect(week!.slots.map((s) => s.kind)).toEqual([
+      "open",
+      "full",
+      "open",
+      "nodata",
+    ]);
     expect(week!.nextBack?.account.id).toBe("c");
-    // A model-specific window never fills a composite slot or blocks the account.
     expect(week!.slots[0]!.window?.usedPercent).toBe(77);
     expect(section.accounts[0]!.state).toBe("ready");
   });
@@ -204,7 +290,14 @@ describe("groupUsage", () => {
         machines: [
           pool([
             entry("a", "codex", ok("a@example.com", [win("weekly", 24, 130)])),
-            entry("b", "codex", ok("b@example.com", [win("five-hour", 0, 5), win("weekly", 100, 75)])),
+            entry(
+              "b",
+              "codex",
+              ok("b@example.com", [
+                win("five-hour", 0, 5),
+                win("weekly", 100, 75),
+              ]),
+            ),
           ]),
         ],
       },
@@ -225,12 +318,17 @@ describe("groupUsage", () => {
       {
         machines: [
           host("m4", [
-            entry("go", "opencode", ok(null, [
-              win("five-hour", 6, 2),
-              win("weekly", 18, 98),
-              win("custom", 41, 456, { label: "Monthly limit" }),
-              win("weekly", 3, 98, { model: "big", label: "Weekly · Big" }),
-            ]), { displayName: "OpenCode Go" }),
+            entry(
+              "go",
+              "opencode",
+              ok(null, [
+                win("five-hour", 6, 2),
+                win("weekly", 18, 98),
+                win("custom", 41, 456, { label: "Monthly limit" }),
+                win("weekly", 3, 98, { model: "big", label: "Weekly · Big" }),
+              ]),
+              { displayName: "OpenCode Go" },
+            ),
           ]),
         ],
       },
@@ -273,8 +371,18 @@ describe("groupUsage", () => {
             entry("go", "opencode", ok(null, [win("five-hour", 6, 2)])),
           ]),
           pool([
-            entry("a", "claude-code", ok("a@example.com", [win("five-hour", 10, 3)]), { observedAt: old }),
-            entry("b", "claude-code", ok("b@example.com", [win("five-hour", 100, 3)]), { observedAt: old }),
+            entry(
+              "a",
+              "claude-code",
+              ok("a@example.com", [win("five-hour", 10, 3)]),
+              { observedAt: old },
+            ),
+            entry(
+              "b",
+              "claude-code",
+              ok("b@example.com", [win("five-hour", 100, 3)]),
+              { observedAt: old },
+            ),
           ]),
         ],
       },
@@ -288,13 +396,24 @@ describe("groupUsage", () => {
     ]);
     expect(claude.staleAgeMs).toBe(47 * 60_000);
     expect(claude.rows[0]!.stale).toBe(true);
-    expect(groups.sections.find((s) => s.key === "opencode")!.staleAgeMs).toBeNull();
+    expect(
+      groups.sections.find((s) => s.key === "opencode")!.staleAgeMs,
+    ).toBeNull();
     expect(groups.staleAgeMs).toBe(47 * 60_000);
     expect(groups.staleScope).toBe("shared");
-    expect(groups.badge.find((b) => b.providerId === "claude-code")?.stale).toBe(true);
-    // Exactly at the threshold is still fresh.
+    expect(
+      groups.badge.find((b) => b.providerId === "claude-code")?.stale,
+    ).toBe(true);
     const edge = groupUsage(
-      { machines: [pool([entry("a", "codex", ok("a@example.com", [win("weekly", 1, 9)]), { observedAt: NOW - STALE_AFTER_MS })])] },
+      {
+        machines: [
+          pool([
+            entry("a", "codex", ok("a@example.com", [win("weekly", 1, 9)]), {
+              observedAt: NOW - STALE_AFTER_MS,
+            }),
+          ]),
+        ],
+      },
       NOW,
     );
     expect(edge.sections[0]!.accounts[0]!.stale).toBe(false);
@@ -333,8 +452,6 @@ describe("groupUsage", () => {
       usedUsdCents: 400,
       limitUsdCents: 500,
     });
-    // An errored source without windows is not classified as spend: its own
-    // section shows the error instead of a 0 % bar.
     const other = groups.sections[0]!;
     if (other.kind !== "quota") throw new Error("quota expected");
     expect(other.accounts[0]).toMatchObject({
