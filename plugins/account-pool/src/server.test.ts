@@ -7920,6 +7920,14 @@ it("publishes pooled subscription usage without a display plugin and does not in
       (entry) => entry.method,
     ),
   ).toEqual(expect.arrayContaining([usageListMethod, usageFetchMethod]));
+  await fixture.host.harness.behavior.callRpc("account.disable", {
+    id: fixture.account.id,
+  });
+  expect(
+    usageResourceListSchema.parse(
+      await fixture.host.harness.behavior.callRpc(usageListMethod, {}),
+    ).resources,
+  ).toEqual([]);
 });
 
 it("publishes an empty shared usage group before any accounts or settings are configured", async () => {

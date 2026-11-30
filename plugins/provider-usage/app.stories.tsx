@@ -8,6 +8,7 @@ import type {
   UsageSnapshot,
 } from "./usage-schema.js";
 import {
+  budgetSnapshot,
   claudeCodeLogoUrl,
   codexLogoUrl,
   cursorLogoUrl,
@@ -15,6 +16,7 @@ import {
   liveSnapshot,
   newAccountSnapshot,
   opencodeLogoUrl,
+  panelSnapshot,
   singleAccountSnapshot,
   sourceErrorSnapshot,
   stalePoolSnapshot,
@@ -518,19 +520,20 @@ export function Disclosure() {
   );
 }
 
-function DPreview({
+function HPreview({
   snapshot,
-  expanded = [],
+  width = 344,
   error = null,
 }: {
   snapshot: UsageSnapshot;
-  expanded?: string[];
+  width?: number;
   error?: string | null;
 }) {
   return (
     <div
       data-usage-story=""
-      className="w-[303px] overflow-hidden rounded-xl border border-sidebar-border bg-sidebar text-sidebar-foreground"
+      style={{ width }}
+      className="overflow-hidden rounded-xl border border-sidebar-border bg-sidebar text-sidebar-foreground"
     >
       <ProviderUsageStatusContent
         pluginId="bb--provider-usage"
@@ -538,71 +541,83 @@ function DPreview({
         snapshot={{ data: snapshot, error, isRefreshing: false }}
         refreshEnabled={false}
         now={STORY_NOW}
-        initialExpanded={expanded}
       />
     </div>
   );
 }
 
-function DStory({ children }: { children: ReactNode }) {
+function HStory({ children }: { children: ReactNode }) {
   return <div className="m-6 inline-block">{children}</div>;
 }
 
-export function DLiveCollapsed() {
+export function HPanel() {
   return (
-    <DStory>
-      <DPreview snapshot={liveSnapshot} />
-    </DStory>
+    <HStory>
+      <HPreview snapshot={panelSnapshot} />
+    </HStory>
   );
 }
 
-export function DClaudeExpanded() {
+export function HPanelNarrow() {
   return (
-    <DStory>
-      <DPreview snapshot={liveSnapshot} expanded={["claude-code"]} />
-    </DStory>
+    <HStory>
+      <HPreview snapshot={panelSnapshot} width={304} />
+    </HStory>
   );
 }
 
-export function DStalePool() {
+export function HBudget() {
   return (
-    <DStory>
-      <DPreview snapshot={stalePoolSnapshot} />
-    </DStory>
+    <HStory>
+      <HPreview snapshot={budgetSnapshot} />
+    </HStory>
   );
 }
 
-export function DFullAccountReturning() {
+export function HLive() {
   return (
-    <DStory>
-      <DPreview snapshot={fullReturningSnapshot} expanded={["claude-code"]} />
-    </DStory>
+    <HStory>
+      <HPreview snapshot={liveSnapshot} />
+    </HStory>
   );
 }
 
-export function DNewAccount() {
+export function HStalePool() {
   return (
-    <DStory>
-      <DPreview snapshot={newAccountSnapshot} expanded={["codex"]} />
-    </DStory>
+    <HStory>
+      <HPreview snapshot={stalePoolSnapshot} />
+    </HStory>
   );
 }
 
-export function DSourceError() {
+export function HFullAccountReturning() {
   return (
-    <DStory>
-      <DPreview snapshot={sourceErrorSnapshot} />
-    </DStory>
+    <HStory>
+      <HPreview snapshot={fullReturningSnapshot} />
+    </HStory>
   );
 }
 
-export function DOneAccountProvider() {
+export function HNewAccount() {
   return (
-    <DStory>
-      <DPreview
-        snapshot={singleAccountSnapshot}
-        expanded={["acp-opencode-go"]}
-      />
-    </DStory>
+    <HStory>
+      <HPreview snapshot={newAccountSnapshot} />
+    </HStory>
+  );
+}
+
+export function HSourceError() {
+  return (
+    <HStory>
+      <HPreview snapshot={sourceErrorSnapshot} />
+    </HStory>
+  );
+}
+
+export function HOneAccountProvider() {
+  return (
+    <HStory>
+      <HPreview snapshot={singleAccountSnapshot} />
+    </HStory>
   );
 }

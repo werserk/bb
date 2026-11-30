@@ -121,11 +121,19 @@ export function usageReading(
       };
 }
 
+export function usageAccounts<
+  T extends Pick<AccountSummary, "kind" | "enabled">,
+>(accounts: T[]): T[] {
+  return accounts.filter(
+    (account) => account.kind === "oauth" && account.enabled,
+  );
+}
+
 async function subscriptionAccounts(
   hub: AccountPoolHub,
 ): Promise<AccountSummary[]> {
   const { accounts } = await hub.status();
-  return accounts.filter((account) => account.kind === "oauth");
+  return usageAccounts(accounts);
 }
 
 export function registerUsageSource(bb: BbPluginApi, hub: AccountPoolHub) {
@@ -180,7 +188,7 @@ export function registerUsageSource(bb: BbPluginApi, hub: AccountPoolHub) {
     {
       experimental_discoverable: true,
       experimental_description:
-        "Usage windows for Account Pooler's signed-in subscription accounts, independent of routing settings and host-local credentials. API-key accounts have no usage windows and are not listed. An account without a first reading reports status ok with no windows and observedAt null; an error is reserved for a failed collection.",
+        "Usage windows for Account Pooler's signed-in subscription accounts, independent of routing settings and host-local credentials. API-key accounts have no usage windows and are not listed; disabled accounts are not listed either. An account without a first reading reports status ok with no windows and observedAt null; an error is reserved for a failed collection.",
     },
   );
 }

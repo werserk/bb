@@ -1,86 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { budgetWindow, groupUsage, STALE_AFTER_MS } from "./usage-groups.js";
-import type {
-  ProviderUsage,
-  UsageMachine,
-  UsageProvider,
-  UsageWindow,
-} from "./usage-schema.js";
-
-const NOW = Date.parse("2026-11-29T18:10:00.000Z");
-const inHours = (hours: number) =>
-  new Date(NOW + hours * 3_600_000).toISOString();
-
-function win(
-  kind: UsageWindow["kind"],
-  usedPercent: number,
-  resetHours: number | null,
-  extra: Partial<UsageWindow> = {},
-): UsageWindow {
-  return {
-    kind,
-    model: null,
-    label: kind === "five-hour" ? "Five-hour limit" : "Weekly limit",
-    usedPercent,
-    resetsAt: resetHours === null ? null : inHours(resetHours),
-    cost: null,
-    ...extra,
-  };
-}
-
-function ok(email: string | null, windows: UsageWindow[]): ProviderUsage {
-  return { status: "ok", accountEmail: email, planLabel: "Pro", windows };
-}
-
-function entry(
-  id: string,
-  providerId: string,
-  usage: ProviderUsage | null,
-  extra: Partial<UsageProvider> = {},
-): UsageProvider {
-  return {
-    id,
-    providerId,
-    accountLabel: null,
-    displayName: providerId === "codex" ? "Codex" : "Claude",
-    logoUrl: null,
-    icon: null,
-    strings: { iconTint: null },
-    signInHint: "Sign in.",
-    expiredHint: "Sign in again.",
-    usage,
-    observedAt: usage?.status === "ok" ? NOW - 60_000 : null,
-    accountKey: null,
-    failure: null,
-    ...extra,
-  };
-}
-
-function machine(
-  id: string,
-  providers: UsageProvider[],
-  extra: Partial<UsageMachine> = {},
-): UsageMachine {
-  return {
-    id,
-    displayName: id.startsWith("source:") ? "Account Pooler" : "M4",
-    status: "connected",
-    providers,
-    error: null,
-    ...extra,
-  };
-}
-
-const pool = (providers: UsageProvider[]) =>
-  machine(
-    "source:pool",
-    providers.map((p) => ({ ...p, scope: "shared" })),
-  );
-const host = (id: string, providers: UsageProvider[]) =>
-  machine(
-    id,
-    providers.map((p) => ({ ...p, scope: "host" })),
-  );
+import {
+  NOW,
+  entry,
+  host,
+  inHours,
+  machine,
+  ok,
+  pool,
+  win,
+} from "./usage-test-helpers.js";
 
 describe("groupUsage", () => {
   it("builds one section per provider across machines and sources, dropping signed-out machine entries", () => {
@@ -159,7 +88,7 @@ describe("groupUsage", () => {
     expect(accounts[0]!.scope).toBe("host");
   });
 
-  it("derives ready, full, new and error states and the header counts", () => {
+  it("derives ready, full, new and error states", () => {
     const groups = groupUsage(
       {
         machines: [
@@ -211,8 +140,7 @@ describe("groupUsage", () => {
     ]);
     expect(section.accounts[1]!.backAt).toBe(inHours(12));
     expect(section.accounts[4]!.message).toBe("Session expired");
-    expect(section.counts).toEqual({ ready: 2, full: 1, new: 1, error: 1 });
-    expect([section.ready, section.total]).toEqual([2, 5]);
+    expect(section.accounts[4]!.status).toBe("expired");
   });
 
   it("treats the pool's not-observed-yet shape as new and keeps an observed empty reading ready", () => {
@@ -241,11 +169,6 @@ describe("groupUsage", () => {
       ["p", "ready"],
       ["r", "ready"],
     ]);
-    expect(section.counts).toMatchObject({ new: 1, error: 0 });
-    expect(section.rows[0]!.slots[0]).toMatchObject({
-      kind: "nodata",
-      reason: "new",
-    });
   });
 
   it("counts a failed refresh with no first reading as an error, not new", () => {
@@ -323,8 +246,7 @@ describe("groupUsage", () => {
     const section = groups.sections[0]!;
     if (section.kind !== "quota") throw new Error("quota expected");
     expect(section.accounts[0]).toMatchObject({ state: "ready", backAt: null });
-    expect(section.ready).toBe(2);
-    expect(section.rows[0]!.nextBack).toBeNull();
+    expect(section.accounts[0]!.windows[0]!.full).toBe(false);
   });
 
   it("leaves the return time unknown when any full window has no reported reset", () => {
@@ -351,102 +273,7 @@ describe("groupUsage", () => {
     });
   });
 
-  it("builds five-hour and weekly composite rows with open counts, next back and nearest reset", () => {
-    const groups = groupUsage(
-      {
-        machines: [
-          pool([
-            entry(
-              "d",
-              "claude-code",
-              ok("d@example.com", [
-                win("five-hour", 17, 4),
-                win("weekly", 77, 140),
-                win("weekly", 100, 140, {
-                  model: "fable",
-                  label: "Weekly · Fable",
-                }),
-              ]),
-            ),
-            entry(
-              "c",
-              "claude-code",
-              ok("c@example.com", [
-                win("five-hour", 0, null),
-                win("weekly", 100, 12),
-              ]),
-            ),
-            entry(
-              "e",
-              "claude-code",
-              ok("e@example.com", [
-                win("five-hour", 31, 3),
-                win("weekly", 12, 145),
-              ]),
-            ),
-            entry("f", "claude-code", null),
-          ]),
-        ],
-      },
-      NOW,
-    );
-    const section = groups.sections[0]!;
-    if (section.kind !== "quota") throw new Error("quota expected");
-    expect(section.rows.map((r) => [r.short, r.open, r.total])).toEqual([
-      ["5h", 3, 4],
-      ["7d", 2, 4],
-    ]);
-    const [five, week] = section.rows;
-    expect(five!.slots.map((s) => s.kind)).toEqual([
-      "open",
-      "open",
-      "open",
-      "nodata",
-    ]);
-    expect(five!.slots[3]!.reason).toBe("new");
-    expect(five!.nextBack).toBeNull();
-    expect(five!.nearestReset?.account.id).toBe("e");
-    expect(week!.slots.map((s) => s.kind)).toEqual([
-      "open",
-      "full",
-      "open",
-      "nodata",
-    ]);
-    expect(week!.nextBack?.account.id).toBe("c");
-    expect(week!.slots[0]!.window?.usedPercent).toBe(77);
-    expect(section.accounts[0]!.state).toBe("ready");
-  });
-
-  it("marks a window the provider does not report as no data, never 0 %", () => {
-    const groups = groupUsage(
-      {
-        machines: [
-          pool([
-            entry("a", "codex", ok("a@example.com", [win("weekly", 24, 130)])),
-            entry(
-              "b",
-              "codex",
-              ok("b@example.com", [
-                win("five-hour", 0, 5),
-                win("weekly", 100, 75),
-              ]),
-            ),
-          ]),
-        ],
-      },
-      NOW,
-    );
-    const section = groups.sections[0]!;
-    if (section.kind !== "quota") throw new Error("quota expected");
-    expect(section.rows[0]!.slots[0]).toMatchObject({
-      kind: "nodata",
-      reason: "not-reported",
-      window: null,
-    });
-    expect([section.rows[0]!.open, section.rows[0]!.total]).toEqual([1, 2]);
-  });
-
-  it("shows every all-models window of a one-account provider", () => {
+  it("labels a host entry with its provider and machine", () => {
     const groups = groupUsage(
       {
         machines: [
@@ -469,30 +296,13 @@ describe("groupUsage", () => {
     );
     const section = groups.sections[0]!;
     if (section.kind !== "quota") throw new Error("quota expected");
-    expect(section.single).toBe(true);
-    expect(section.rows.map((r) => r.short)).toEqual(["5h", "7d", "30d"]);
-    expect(section.accounts[0]!.label).toBe("OpenCode Go · M4");
-  });
-
-  it("falls back to custom windows when several accounts report no five-hour or weekly limit", () => {
-    const plan = (used: number) =>
-      win("custom", used, 100, { label: "Plan usage" });
-    const groups = groupUsage(
-      {
-        machines: [
-          pool([
-            entry("a", "acp-cursor", ok("a@example.com", [plan(5)])),
-            entry("b", "acp-cursor", ok("b@example.com", [plan(100)])),
-          ]),
-        ],
-      },
-      NOW,
-    );
-    const section = groups.sections[0]!;
-    if (section.kind !== "quota") throw new Error("quota expected");
-    expect(section.rows.map((r) => [r.short, r.open, r.total])).toEqual([
-      ["Plan usage", 1, 2],
+    expect(section.accounts[0]!.windows.map((w) => w.short)).toEqual([
+      "5h",
+      "7d",
+      "30d",
+      "7d",
     ]);
+    expect(section.accounts[0]!.label).toBe("OpenCode Go · M4");
   });
 
   it("flags readings older than the stale threshold without changing the state", () => {
@@ -528,7 +338,6 @@ describe("groupUsage", () => {
       ["full", true],
     ]);
     expect(claude.staleAgeMs).toBe(47 * 60_000);
-    expect(claude.rows[0]!.stale).toBe(true);
     expect(
       groups.sections.find((s) => s.key === "opencode")!.staleAgeMs,
     ).toBeNull();
@@ -588,7 +397,7 @@ describe("groupUsage", () => {
       state: "error",
       message: "key command failed",
     });
-    expect(other.rows).toEqual([]);
+    expect(other.accounts[0]!.windows).toEqual([]);
   });
 
   it("keeps a provider's percent windows in its own section when it also reports spend", () => {
@@ -615,41 +424,9 @@ describe("groupUsage", () => {
     expect(groups.sections.map((s) => s.kind)).toEqual(["quota"]);
     const section = groups.sections[0]!;
     if (section.kind !== "quota") throw new Error("quota expected");
-    expect(section.rows.map((r) => r.short)).toEqual(["Plan usage"]);
     expect(section.accounts[0]!.windows.map((w) => w.cost !== null)).toEqual([
       false,
       true,
-    ]);
-  });
-
-  it("keeps custom windows next to the five-hour and weekly rows", () => {
-    const month = (used: number) =>
-      win("custom", used, 400, { label: "Monthly limit" });
-    const groups = groupUsage(
-      {
-        machines: [
-          pool([
-            entry(
-              "a",
-              "acp-go",
-              ok("a@example.com", [win("five-hour", 5, 2), month(10)]),
-            ),
-            entry(
-              "b",
-              "acp-go",
-              ok("b@example.com", [win("weekly", 50, 20), month(100)]),
-            ),
-          ]),
-        ],
-      },
-      NOW,
-    );
-    const section = groups.sections[0]!;
-    if (section.kind !== "quota") throw new Error("quota expected");
-    expect(section.rows.map((r) => [r.short, r.open, r.total])).toEqual([
-      ["5h", 1, 2],
-      ["7d", 1, 2],
-      ["30d", 1, 2],
     ]);
   });
 

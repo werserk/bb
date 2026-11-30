@@ -146,7 +146,7 @@ function usageSnapshot() {
 }
 
 describe("provider usage footer disclosure", () => {
-  it("shows one section per provider across machines and sources, with composite windows, rows on expand and tooltips", async () => {
+  it("shows one tile per account across machines and sources, with rings, a legend and tooltips", async () => {
     const fetchMock = vi.fn(
       async (_input: RequestInfo | URL, _init?: RequestInit) =>
         Response.json({ ok: true, result: usageSnapshot() }),
@@ -184,18 +184,15 @@ describe("provider usage footer disclosure", () => {
       { dismiss },
       { pluginId: "bb--provider-usage" },
     );
-    await waitFor(() =>
-      expect(
-        slot.container.querySelectorAll("[data-usage-section]").length,
-      ).toBe(3),
-    );
-    expect(
-      [...slot.container.querySelectorAll("[data-usage-section]")].map(
-        (section) => section.getAttribute("data-usage-section"),
-      ),
-    ).toEqual(["claude-code", "codex", "acp-opencode-go"]);
+    const tileKinds = () =>
+      [...slot.container.querySelectorAll("[data-usage-tile]")].map((tile) =>
+        tile.getAttribute("data-usage-tile"),
+      );
+    await waitFor(() => expect(tileKinds()).toHaveLength(5));
+    expect(tileKinds()).toEqual(["quota", "quota", "empty", "quota", "quota"]);
     expect(slot.queryByRole("tablist")).toBeNull();
-    expect(slot.queryByRole("button", { name: /Usage machine/ })).toBeNull();
+    expect(slot.container.querySelector("[data-usage-section]")).toBeNull();
+    expect(slot.queryByText(/of \d+ ready/u)).toBeNull();
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith(
         "/api/v1/plugins/bb--provider-usage/rpc/getUsage",
@@ -210,45 +207,22 @@ describe("provider usage footer disclosure", () => {
       ),
     );
 
-    const claude = slot.getByRole("region", { name: "Claude Code" });
-    expect(claude.textContent).toContain("1 of 3 ready");
-    expect(claude.textContent).toContain("1 new");
-    const weekRow = claude.querySelector('[data-usage-row="7d"]')!;
-    expect(
-      [...weekRow.querySelectorAll("[data-slot-kind]")].map((slotEl) =>
-        slotEl.getAttribute("data-slot-kind"),
-      ),
-    ).toEqual(["open", "full", "nodata"]);
-    expect(weekRow.textContent).toContain("1/3");
-    const fiveHourRow = claude.querySelector('[data-usage-row="5h"]')!;
-    expect(fiveHourRow.textContent).toContain("2/3");
-    expect(
-      slot.getByRole("region", { name: "OpenCode Go" }).textContent,
-    ).toContain("18%");
-
-    expect(
-      slot.queryByRole("list", { name: "Claude Code accounts" }),
-    ).toBeNull();
-    const toggle = slot.getByRole("button", {
-      name: "Show Claude Code accounts",
-    });
-    expect(toggle.getAttribute("aria-expanded")).toBe("false");
-    fireEvent.click(toggle);
-    expect(toggle.getAttribute("aria-expanded")).toBe("true");
-    const rows = slot.getByRole("list", { name: "Claude Code accounts" });
-    expect(
-      [...rows.querySelectorAll('[role="listitem"]')].map(
-        (row) => row.textContent,
-      ),
-    ).toEqual([
-      expect.stringContaining("a@example.com"),
-      expect.stringContaining("b@example.com"),
-      expect.stringContaining("c@example.comno data yet"),
+    const tiles = [
+      ...slot.getByRole("list", { name: "Accounts" }).children,
+    ] as HTMLElement[];
+    expect(tiles.map((tile) => tile.textContent)).toEqual([
+      expect.stringMatching(/^aPro77%17%2d 3h$/u),
+      expect.stringMatching(/^bPro100%0%back in 12h( 1m)?$/u),
+      "c–no reading yet",
+      expect.stringMatching(/^dPro82%46%2d 3h$/u),
+      expect.stringMatching(/^goPro18%6%2d 3h$/u),
     ]);
+    expect(tiles[1]!.hasAttribute("data-usage-tile-full")).toBe(true);
+    expect(tiles[0]!.querySelector("[data-pace-arc]")).not.toBeNull();
+    expect(tiles[1]!.querySelector("[data-pace-arc]")).toBeNull();
+    expect(slot.container.textContent).toContain("7d5heven pace");
 
-    const fullSlot = weekRow.querySelector<HTMLElement>(
-      '[data-slot-kind="full"]',
-    )!;
+    const fullSlot = tiles[1]!;
     expect(fullSlot.tabIndex).toBe(0);
     fireEvent.keyDown(document, { key: "Tab" });
     fullSlot.focus();
@@ -343,7 +317,9 @@ describe("provider usage footer disclosure", () => {
           slot.getByText("Couldn’t refresh. Showing last update."),
         ).toBeTruthy(),
       );
-      expect(slot.getByRole("region", { name: "Claude Code" })).toBeTruthy();
+      expect(slot.container.querySelectorAll("[data-usage-tile]").length).toBe(
+        5,
+      );
       expect(
         slot.queryByText(/Unexpected token|bb connect|invalid JSON/i),
       ).toBeNull();
@@ -437,7 +413,7 @@ it.each([false, true])(
   },
 );
 
-it("shows a failing entry's own error row without the last-update notice", async () => {
+it("shows a failing entry's own problem tile without the last-update notice", async () => {
   vi.stubGlobal(
     "fetch",
     vi.fn(async () =>
@@ -452,7 +428,7 @@ it("shows a failing entry's own error row without the last-update notice", async
               providers: [
                 entry("go", "acp-opencode-go", "OpenCode Go", null, {
                   scope: "host",
-                  failure: "Go usage API returned 500.",
+                  failure: "Go usage API returned HTTP 500.",
                 }),
               ],
               error: "Some usage could not be refreshed.",
@@ -473,21 +449,22 @@ it("shows a failing entry's own error row without the last-update notice", async
     { dismiss: vi.fn() },
     { pluginId: "bb--provider-usage" },
   );
-  await waitFor(() =>
-    expect(
-      slot.getByText("Usage unavailable · Go usage API returned 500."),
-    ).toBeTruthy(),
-  );
+  await waitFor(() => expect(slot.getByText("500 · Fix")).toBeTruthy());
+  expect(
+    slot.container
+      .querySelector('[data-usage-tile="problem"]')
+      ?.getAttribute("aria-label"),
+  ).toContain("Go usage API returned HTTP 500");
   expect(slot.queryByText("Couldn’t refresh. Showing last update.")).toBeNull();
   await mounted.lifecycle.dispose();
 });
 
 it.each([
   ["empty", "No accounts report usage yet."],
-  ["expired", "Usage unavailable · Session expired"],
-  ["unauthenticated", "Usage unavailable · Signed out"],
-  ["no-limits", "No usage limits reported for this plan."],
-  ["not-observed", "No reading yet"],
+  ["expired", "Sign in"],
+  ["unauthenticated", "Sign in"],
+  ["no-limits", "no limits"],
+  ["not-observed", "no reading yet"],
   ["source-error", "Couldn’t refresh. Showing last update."],
 ] as const)("renders the %s shared-source state", async (state, expected) => {
   const usage: UsageProvider["usage"] =
@@ -520,6 +497,7 @@ it.each([
     signInHint: "Sign in to this account in the source plugin’s settings.",
     expiredHint: "Sign in again in the source plugin’s settings.",
     usage,
+    accountKey: "openai:chatgpt:review",
     observedAt: state === "not-observed" ? null : Date.now() - 60_000,
   };
   vi.stubGlobal(

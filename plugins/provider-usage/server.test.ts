@@ -6,6 +6,7 @@ import {
 import plugin from "./server.js";
 import { usageListMethod, usageFetchMethod } from "./usage-source-contract.js";
 import { groupUsage } from "./usage-groups.js";
+import { usageTiles } from "./usage-tiles.js";
 import type { UsageSnapshot } from "./usage-schema.js";
 
 it("lists cheaply, fetches only the selected source/provider, preserves failed measurements, and evicts removed resources", async () => {
@@ -622,6 +623,9 @@ it("turns a failed refresh after an empty first reading into an error account", 
   const section = grouped.sections[0]!;
   if (section.kind !== "quota") throw new Error("quota expected");
   expect(section.accounts[0]!.state).toBe("error");
-  expect(section.counts).toMatchObject({ new: 0, error: 1 });
+  expect(usageTiles(grouped.sections, Date.now())[0]).toMatchObject({
+    kind: "problem",
+    action: "Fix",
+  });
   await host.harness.lifecycle.dispose();
 });
