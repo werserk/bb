@@ -216,11 +216,7 @@ function QuotaBody({
           tone={ringTone(main.usedPercent, main.full)}
           pace={paceFraction(main, now)}
         >
-          <span
-            data-ring-main={main.short}
-            aria-live="polite"
-            className={text(main)}
-          >
+          <span data-ring-main={main.short} className={text(main)}>
             {percentText(main, account.stale)}
           </span>
         </Ring>
