@@ -22,8 +22,9 @@ legend names the even-pace tick.
 
 Providers that report only dollar budgets get a budget tile: the ring is the
 budget used, the centre shows the dollars spent, and the bottom line shows the
-limit, plus today's spend when a separate daily cost window exists. A monthly or
-custom budget with a future reset shows `$X left · Mon D` instead of the limit. Unavailable accounts show a dashed ring with `!` and a
+limit, plus today's spend when a separate daily cost window exists. A weekly, monthly or
+custom budget with a future reset and no separate daily cost window shows
+`$X left · Mon D` instead of the limit (the date is in the viewer's time zone). Unavailable accounts show a dashed ring with `!` and a
 short action chip: **Sign in** for a signed-out or expired account, the HTTP
 code and **Fix** when the message names an HTTP status, **Key · Fix** for a
 shared key source without an account identity (never Sign in), else **Fix**.

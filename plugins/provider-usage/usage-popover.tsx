@@ -271,8 +271,9 @@ export function budgetLine(
   if (today !== null && today !== budget)
     return `of ${limit} · today ${formatUsdCents(today.cost.usedUsdCents, true)}`;
   const pending = budget.resetsAt !== null && Date.parse(budget.resetsAt) > now;
+  const kind = inferredKind(budget);
   const day =
-    pending && inferredKind(budget) !== "daily"
+    pending && kind !== "daily" && kind !== "five-hour"
       ? formatDay(budget.resetsAt)
       : null;
   if (day === null) return `of ${limit}`;

@@ -4,8 +4,9 @@ import { installTestPluginRuntime } from "@get-bb/plugin-sdk/testing/app";
 import { afterEach, describe, expect, it } from "vitest";
 import { groupUsage } from "./usage-groups.js";
 import { UsageTiles } from "./usage-popover.js";
+import { formatDay } from "./usage-format.js";
 import type { UsageProvider } from "./usage-schema.js";
-import { NOW, entry, ok, pool, win } from "./usage-test-helpers.js";
+import { NOW, entry, inHours, ok, pool, win } from "./usage-test-helpers.js";
 import { usageTiles } from "./usage-tiles.js";
 
 installTestPluginRuntime();
@@ -60,12 +61,12 @@ describe("usage tiles", () => {
       ),
     ]);
     expect(tile?.querySelector("[data-ring-main]")?.textContent).toBe("$138");
-    expect(tile?.querySelector("[data-usage-bottom]")?.textContent).toMatch(
-      /^\$51\.58 left · [A-Z][a-z]{2} \d{1,2}$/u,
+    expect(tile?.querySelector("[data-usage-bottom]")?.textContent).toBe(
+      `$51.58 left · ${formatDay(inHours(24 * 23))}`,
     );
   });
 
-  it("falls back to the limit when a dollar budget has no reset or is overspent", () => {
+  it("shows the limit without a reset and zero left when overspent", () => {
     const tiles = renderTiles([
       entry(
         "a",
@@ -94,6 +95,45 @@ describe("usage tiles", () => {
     expect(
       tiles[1]?.querySelector("[data-usage-bottom]")?.textContent,
     ).toMatch(/^\$0 left · /u);
+  });
+
+  it("keeps the limit and today's spend when a separate daily cost window exists", () => {
+    const [tile] = renderTiles([
+      entry(
+        "kira",
+        "acp-mwapi",
+        ok(null, [
+          win("custom", 73, 24 * 23, {
+            label: "Monthly budget",
+            cost: { usedUsdCents: 13842, limitUsdCents: 19000 },
+          }),
+          win("daily", 4, 6, {
+            cost: { usedUsdCents: 412, limitUsdCents: 10000 },
+          }),
+        ]),
+        { accountLabel: "Kira" },
+      ),
+    ]);
+    expect(tile?.querySelector("[data-usage-bottom]")?.textContent).toBe(
+      "of $190 · today $4.12",
+    );
+  });
+
+  it("shows no reset day for a five-hour dollar budget", () => {
+    const [tile] = renderTiles([
+      entry(
+        "a",
+        "acp-mwapi",
+        ok(null, [
+          win("five-hour", 40, 3, {
+            cost: { usedUsdCents: 400, limitUsdCents: 1000 },
+          }),
+        ]),
+      ),
+    ]);
+    expect(tile?.querySelector("[data-usage-bottom]")?.textContent).toBe(
+      "of $10",
+    );
   });
 
   it("keeps a long plan chip beside the name only when both fit, never clipping the name", () => {
