@@ -438,3 +438,21 @@ export const budgetSnapshot: UsageSnapshot = {
     ]),
   ],
 };
+
+export const monthlyBudgetSnapshot: UsageSnapshot = {
+  machines: [
+    keys([
+      account(
+        "kira-anthropic",
+        "acp-mwapi",
+        ok(null, "$190/mo", [
+          window("custom", 72.9, hm(23 * 24), {
+            label: "Monthly budget",
+            cost: { usedUsdCents: 13842, limitUsdCents: 19000 },
+          }),
+        ]),
+        { accountLabel: "Kira" },
+      ),
+    ]),
+  ],
+};

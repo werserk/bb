@@ -15,6 +15,7 @@ import {
   fullReturningSnapshot,
   liveSnapshot,
   longChipSnapshot,
+  monthlyBudgetSnapshot,
   newAccountSnapshot,
   opencodeLogoUrl,
   panelSnapshot,
@@ -571,6 +572,14 @@ export function HBudget() {
   return (
     <HStory>
       <HPreview snapshot={budgetSnapshot} />
+    </HStory>
+  );
+}
+
+export function HMonthlyBudget() {
+  return (
+    <HStory>
+      <HPreview snapshot={monthlyBudgetSnapshot} width={282} />
     </HStory>
   );
 }
