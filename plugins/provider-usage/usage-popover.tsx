@@ -191,9 +191,19 @@ function QuotaBody({
   now: number;
 }) {
   const { windows, account } = tile;
-  const [selected, setSelected] = useState<string | null>(null);
-  const main = windows.find((window) => window.key === selected) ?? windows[0]!;
-  const minis = windows.filter((window) => window !== main);
+  const [order, setOrder] = useState<string[]>([]);
+  const keys = windows.map((window) => window.key);
+  const arranged = [
+    ...order.filter((key) => keys.includes(key)),
+    ...keys.filter((key) => !order.includes(key)),
+  ].map((key) => windows.find((window) => window.key === key)!);
+  const main = arranged[0]!;
+  const minis = arranged.slice(1);
+  const swap = (slot: number) => {
+    const next = arranged.map((window) => window.key);
+    [next[0], next[slot + 1]] = [next[slot + 1]!, next[0]!];
+    setOrder(next);
+  };
   const text = (window: GroupedWindow) =>
     account.stale
       ? "text-muted-foreground"
@@ -206,7 +216,11 @@ function QuotaBody({
           tone={ringTone(main.usedPercent, main.full)}
           pace={paceFraction(main, now)}
         >
-          <span data-ring-main={main.short} className={text(main)}>
+          <span
+            data-ring-main={main.short}
+            aria-live="polite"
+            className={text(main)}
+          >
             {percentText(main, account.stale)}
           </span>
         </Ring>
@@ -218,16 +232,16 @@ function QuotaBody({
             )}
             style={{ height: "var(--usage-main)" }}
           >
-            {minis.map((window) => (
+            {minis.map((window, slot) => (
               <button
-                key={window.key}
+                key={slot}
                 type="button"
                 data-usage-mini={window.short}
                 aria-label={`Show ${window.short || window.label}: ${Math.round(window.usedPercent)}% used`}
                 className="rounded-full focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sidebar-ring"
                 onClick={(event) => {
                   event.stopPropagation();
-                  setSelected(window.key);
+                  swap(slot);
                 }}
               >
                 <Ring
@@ -259,18 +273,23 @@ function BudgetBody({
 }) {
   const { budget, today, account } = tile;
   const tone = ringTone(tile.usedPercent, tile.full);
+  const spent = `${account.stale ? "~" : ""}${wholeUsd(budget.cost.usedUsdCents)}`;
   return (
     <>
       <Gauges>
         <Ring percent={tile.usedPercent} tone={tone}>
           <span
             data-ring-main=""
+            style={
+              spent.length > 4
+                ? { fontSize: `calc(${MAIN_FONT} * ${4 / spent.length})` }
+                : undefined
+            }
             className={
               account.stale ? "text-muted-foreground" : TONE_TEXT[tone]
             }
           >
-            {account.stale ? "~" : ""}
-            {wholeUsd(budget.cost.usedUsdCents)}
+            {spent}
           </span>
         </Ring>
       </Gauges>
@@ -359,7 +378,8 @@ function Tile({ tile, now }: { tile: UsageTile; now: number }) {
         <span className="min-w-0 truncate font-semibold text-sidebar-foreground">
           {tileName(account.label)}
         </span>
-        {account.planLabel === null ? null : (
+        {account.planLabel === null ||
+        tileName(account.label).includes(account.planLabel) ? null : (
           <span className="ml-auto shrink-0 rounded-sm bg-sidebar-border/70 px-1 py-0.5 text-[0.5625rem] font-medium leading-none text-muted-foreground">
             {account.planLabel}
           </span>

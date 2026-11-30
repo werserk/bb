@@ -120,12 +120,19 @@ describe("usage tiles", () => {
       tile?.querySelector("[data-ring-main]")?.getAttribute("data-ring-main"),
     ).toBe("7d");
     expect(minis()).toEqual(["5h", "1mo"]);
-    fireEvent.click(tile!.querySelector('[data-usage-mini="1mo"]')!);
+    const monthly = tile!.querySelector<HTMLElement>(
+      '[data-usage-mini="1mo"]',
+    )!;
+    monthly.focus();
+    fireEvent.click(monthly);
     expect(tile?.querySelector("[data-ring-main]")?.textContent).toBe("46%");
     expect(tile?.querySelector("[data-usage-bottom]")?.textContent).toMatch(
       /^1mo · /u,
     );
-    expect(minis()).toEqual(["7d", "5h"]);
+    expect(minis()).toEqual(["5h", "7d"]);
+    expect(
+      (document.activeElement as HTMLElement | null)?.dataset.usageMini,
+    ).toBe("7d");
   });
 
   it("shows no hover popup and no title text", () => {
