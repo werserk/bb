@@ -299,7 +299,7 @@ describe("groupUsage", () => {
     expect(section.accounts[0]!.windows.map((w) => w.short)).toEqual([
       "5h",
       "7d",
-      "30d",
+      "1mo",
       "7d",
     ]);
     expect(section.accounts[0]!.label).toBe("OpenCode Go · M4");

@@ -146,7 +146,7 @@ function usageSnapshot() {
 }
 
 describe("provider usage footer disclosure", () => {
-  it("shows one tile per account across machines and sources, with rings, a legend and tooltips", async () => {
+  it("shows one tile per account across machines and sources without a card popup", async () => {
     const fetchMock = vi.fn(
       async (_input: RequestInfo | URL, _init?: RequestInit) =>
         Response.json({ ok: true, result: usageSnapshot() }),
@@ -211,40 +211,37 @@ describe("provider usage footer disclosure", () => {
       ...slot.getByRole("list", { name: "Accounts" }).children,
     ] as HTMLElement[];
     expect(tiles.map((tile) => tile.textContent)).toEqual([
-      expect.stringMatching(/^aPro77%17%2d 3h$/u),
-      expect.stringMatching(/^bPro100%0%back in 12h( 1m)?$/u),
+      expect.stringMatching(/^aPro77%17%7d · 2d 3h$/u),
+      expect.stringMatching(/^bPro100%0%7d · 12h( 1m)?$/u),
       "c–no reading yet",
-      expect.stringMatching(/^dPro82%46%2d 3h$/u),
-      expect.stringMatching(/^goPro18%6%2d 3h$/u),
+      expect.stringMatching(/^dPro82%46%7d · 2d 3h$/u),
+      expect.stringMatching(/^goPro18%6%7d · 2d 3h$/u),
     ]);
     expect(tiles[1]!.hasAttribute("data-usage-tile-full")).toBe(true);
-    expect(tiles[0]!.querySelector("[data-pace-arc]")).not.toBeNull();
-    expect(tiles[1]!.querySelector("[data-pace-arc]")).toBeNull();
-    expect(slot.container.textContent).toContain("7d5heven pace");
+    expect(tiles[0]!.querySelector("[data-pace-tick]")).not.toBeNull();
+    expect(tiles[1]!.querySelector("[data-pace-tick]")).toBeNull();
+    expect(slot.container.textContent).toContain("Even pace");
 
     const fullSlot = tiles[1]!;
     expect(fullSlot.tabIndex).toBe(0);
     fireEvent.keyDown(document, { key: "Tab" });
     fullSlot.focus();
-    await waitFor(() =>
-      expect(slot.getByRole("tooltip").textContent).toContain(
-        "b@example.com · Pro",
-      ),
+    expect(fullSlot.getAttribute("aria-label")).toContain(
+      "b@example.com · Pro",
     );
-    expect(slot.getByRole("tooltip").textContent).toContain(
-      "Full. Back in 12h",
-    );
+    expect(fullSlot.getAttribute("aria-label")).toContain("Full. Back in 12h");
+    expect(slot.queryByRole("tooltip")).toBeNull();
     const hostEscape = vi.fn();
     const hostListener = (event: KeyboardEvent) => {
       if (event.key === "Escape") hostEscape();
     };
     window.addEventListener("keydown", hostListener);
-    fireEvent.keyDown(fullSlot, { key: "Escape" });
-    await waitFor(() => expect(slot.queryByRole("tooltip")).toBeNull());
-    expect(hostEscape).not.toHaveBeenCalled();
-    fireEvent.keyDown(fullSlot, { key: "Escape" });
-    expect(hostEscape).toHaveBeenCalledOnce();
-    window.removeEventListener("keydown", hostListener);
+    try {
+      fireEvent.keyDown(fullSlot, { key: "Escape" });
+      expect(hostEscape).toHaveBeenCalledOnce();
+    } finally {
+      window.removeEventListener("keydown", hostListener);
+    }
 
     fireEvent.click(
       slot.getByRole("button", { name: "Collapse provider usage" }),
