@@ -14,6 +14,7 @@ import {
   cursorLogoUrl,
   fullReturningSnapshot,
   liveSnapshot,
+  longChipSnapshot,
   newAccountSnapshot,
   opencodeLogoUrl,
   panelSnapshot,
@@ -619,6 +620,19 @@ export function HOneAccountProvider() {
     <HStory>
       <HPreview snapshot={singleAccountSnapshot} />
     </HStory>
+  );
+}
+
+export function HLongChipWidths() {
+  return (
+    <div className="m-6 flex flex-col gap-6">
+      {[282, 363, 540].map((width) => (
+        <div key={width} data-grid-width={width} className="space-y-1">
+          <div className="text-xs text-muted-foreground">{width}px</div>
+          <HPreview snapshot={longChipSnapshot} width={width} />
+        </div>
+      ))}
+    </div>
   );
 }
 

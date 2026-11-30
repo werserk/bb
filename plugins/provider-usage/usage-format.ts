@@ -55,3 +55,13 @@ export function formatClock(iso: string | null, now: number): string | null {
     minute: "2-digit",
   });
 }
+
+export function formatDay(iso: string | null): string | null {
+  if (iso === null) return null;
+  const at = Date.parse(iso);
+  if (Number.isNaN(at)) return null;
+  return new Date(at).toLocaleDateString(undefined, {
+    month: "short",
+    day: "numeric",
+  });
+}

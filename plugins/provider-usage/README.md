@@ -6,7 +6,7 @@ shared source (such as Account Pooler), ordered by provider and then by
 account. The grid adapts to the panel width (container queries): one card per
 row when very narrow, two by default, three from 460 px and four from 620 px.
 A card shows the provider icon, the account name (the email's local part) and
-its plan (hidden when the name already contains it). Its main ring shows the
+its plan (hidden when the name already contains it); at narrow widths the plan chip wraps under the name instead of truncating it. Its main ring shows the
 weekly window, or the most used all-models window when there is no weekly one,
 as percent used. Up to two mini rings stand beside it, stacked to its height,
 in the order 5h, 1d, 7d, 1mo (OpenCode Go shows its monthly window as 1mo);
@@ -22,7 +22,8 @@ legend names the even-pace tick.
 
 Providers that report only dollar budgets get a budget tile: the ring is the
 budget used, the centre shows the dollars spent, and the bottom line shows the
-limit, plus today's spend when a separate daily cost window exists. Unavailable accounts show a dashed ring with `!` and a
+limit, plus today's spend when a separate daily cost window exists. A monthly or
+custom budget with a future reset shows `$X left · Mon D` instead of the limit. Unavailable accounts show a dashed ring with `!` and a
 short action chip: **Sign in** for a signed-out or expired account, the HTTP
 code and **Fix** when the message names an HTTP status, **Key · Fix** for a
 shared key source without an account identity (never Sign in), else **Fix**.

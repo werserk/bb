@@ -3,8 +3,8 @@ import { experimental_ProviderIcon as ProviderIcon } from "@get-bb/plugin-sdk/ap
 import { Icon } from "@/components/ui/icon";
 import { cn } from "@/lib/utils";
 import { tileTip, type TipLines } from "./usage-copy.js";
-import { formatUntil, formatUsdCents } from "./usage-format.js";
-import type { GroupedWindow } from "./usage-groups.js";
+import { formatDay, formatUntil, formatUsdCents } from "./usage-format.js";
+import { inferredKind, type GroupedWindow } from "./usage-groups.js";
 import {
   paceFraction,
   ringTone,
@@ -262,12 +262,32 @@ function QuotaBody({
   );
 }
 
+export function budgetLine(
+  tile: Extract<UsageTile, { kind: "budget" }>,
+  now: number,
+): string {
+  const { budget, today } = tile;
+  const limit = formatUsdCents(budget.cost.limitUsdCents, false);
+  if (today !== null && today !== budget)
+    return `of ${limit} · today ${formatUsdCents(today.cost.usedUsdCents, true)}`;
+  const pending = budget.resetsAt !== null && Date.parse(budget.resetsAt) > now;
+  const day =
+    pending && inferredKind(budget) !== "daily"
+      ? formatDay(budget.resetsAt)
+      : null;
+  if (day === null) return `of ${limit}`;
+  const left = Math.max(0, budget.cost.limitUsdCents - budget.cost.usedUsdCents);
+  return `${formatUsdCents(left, false)} left · ${day}`;
+}
+
 function BudgetBody({
   tile,
+  now,
 }: {
   tile: Extract<UsageTile, { kind: "budget" }>;
+  now: number;
 }) {
-  const { budget, today, account } = tile;
+  const { budget, account } = tile;
   const tone = ringTone(tile.usedPercent, tile.full);
   const spent = `${account.stale ? "~" : ""}${wholeUsd(budget.cost.usedUsdCents)}`;
   return (
@@ -291,11 +311,7 @@ function BudgetBody({
       </Gauges>
       <BottomLine
         tone={tile.full ? "crit" : "muted"}
-        text={
-          today === null || today === budget
-            ? `of ${formatUsdCents(budget.cost.limitUsdCents, false)}`
-            : `of ${formatUsdCents(budget.cost.limitUsdCents, false)} · today ${formatUsdCents(today.cost.usedUsdCents, true)}`
-        }
+        text={budgetLine(tile, now)}
       />
     </>
   );
@@ -364,19 +380,30 @@ function Tile({ tile, now }: { tile: UsageTile; now: number }) {
           : "border-sidebar-border bg-sidebar-accent/70",
       )}
     >
-      <span className="flex h-4 min-w-0 items-center gap-1">
-        <ProviderIcon
-          providerKind="agent"
-          provider={{ ...provider, id: provider.providerId }}
-          fallback="Bot"
-          className="size-3 shrink-0 text-muted-foreground"
-        />
-        <span className="min-w-0 truncate font-semibold text-sidebar-foreground">
-          {tileName(account.label)}
+      <span
+        data-usage-tile-head=""
+        className="flex min-h-4 min-w-0 flex-wrap items-center gap-x-1 gap-y-0.5"
+      >
+        <span className="flex min-w-0 max-w-full items-center gap-1">
+          <ProviderIcon
+            providerKind="agent"
+            provider={{ ...provider, id: provider.providerId }}
+            fallback="Bot"
+            className="size-3 shrink-0 text-muted-foreground"
+          />
+          <span
+            data-usage-tile-name=""
+            className="min-w-0 truncate font-semibold text-sidebar-foreground"
+          >
+            {tileName(account.label)}
+          </span>
         </span>
         {account.planLabel === null ||
         tileName(account.label).includes(account.planLabel) ? null : (
-          <span className="ml-auto shrink-0 rounded-sm bg-sidebar-border/70 px-1 py-0.5 text-[0.5625rem] font-medium leading-none text-muted-foreground">
+          <span
+            data-usage-tile-plan=""
+            className="ml-auto shrink-0 rounded-sm bg-sidebar-border/70 px-1 py-0.5 text-[0.5625rem] font-medium leading-none text-muted-foreground"
+          >
             {account.planLabel}
           </span>
         )}
@@ -384,7 +411,7 @@ function Tile({ tile, now }: { tile: UsageTile; now: number }) {
       {tile.kind === "quota" ? (
         <QuotaBody tile={tile} now={now} />
       ) : tile.kind === "budget" ? (
-        <BudgetBody tile={tile} />
+        <BudgetBody tile={tile} now={now} />
       ) : tile.kind === "problem" ? (
         <ProblemBody tile={tile} />
       ) : (

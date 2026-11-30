@@ -375,6 +375,40 @@ export const panelSnapshot: UsageSnapshot = {
   ],
 };
 
+export const longChipSnapshot: UsageSnapshot = {
+  machines: [
+    pool([
+      account(
+        "chip-claude-a",
+        "claude-code",
+        ok("kitty.ahmed0@example.com", "Max (5x)", [
+          window("five-hour", 0, hm(3, 12)),
+          window("weekly", 98, hm(5 * 24 + 9)),
+        ]),
+      ),
+      account(
+        "chip-claude-b",
+        "claude-code",
+        ok("zariah_okeefep@example.com", "Max (5x)", [
+          window("five-hour", 98, hm(2, 10)),
+          window("weekly", 88, hm(19, 29)),
+        ]),
+      ),
+    ]),
+    host([
+      account(
+        "chip-opencode-go",
+        "acp-opencode-go",
+        ok("werserk13@example.com", "OpenCode Go", [
+          window("five-hour", 0, hm(3, 26)),
+          window("weekly", 0, hm(1, 42)),
+          window("custom", 3, hm(25 * 24)),
+        ]),
+      ),
+    ]),
+  ],
+};
+
 export const budgetSnapshot: UsageSnapshot = {
   machines: [
     pool([

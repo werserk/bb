@@ -45,6 +45,75 @@ describe("usage tiles", () => {
     );
   });
 
+  it("shows what is left of a monthly dollar budget and its reset day", () => {
+    const [tile] = renderTiles([
+      entry(
+        "kira",
+        "acp-mwapi",
+        ok(null, [
+          win("custom", 73, 24 * 23, {
+            label: "Monthly budget",
+            cost: { usedUsdCents: 13842, limitUsdCents: 19000 },
+          }),
+        ]),
+        { accountLabel: "Kira" },
+      ),
+    ]);
+    expect(tile?.querySelector("[data-ring-main]")?.textContent).toBe("$138");
+    expect(tile?.querySelector("[data-usage-bottom]")?.textContent).toMatch(
+      /^\$51\.58 left · [A-Z][a-z]{2} \d{1,2}$/u,
+    );
+  });
+
+  it("falls back to the limit when a dollar budget has no reset or is overspent", () => {
+    const tiles = renderTiles([
+      entry(
+        "a",
+        "acp-mwapi",
+        ok(null, [
+          win("custom", 50, null, {
+            label: "Monthly budget",
+            cost: { usedUsdCents: 9500, limitUsdCents: 19000 },
+          }),
+        ]),
+      ),
+      entry(
+        "b",
+        "acp-mwapi",
+        ok(null, [
+          win("custom", 105, 24, {
+            label: "Monthly budget",
+            cost: { usedUsdCents: 19950, limitUsdCents: 19000 },
+          }),
+        ]),
+      ),
+    ]);
+    expect(
+      tiles[0]?.querySelector("[data-usage-bottom]")?.textContent,
+    ).toBe("of $190");
+    expect(
+      tiles[1]?.querySelector("[data-usage-bottom]")?.textContent,
+    ).toMatch(/^\$0 left · /u);
+  });
+
+  it("keeps a long plan chip beside the name only when both fit, never clipping the name", () => {
+    const [tile] = renderTiles([
+      entry(
+        "go",
+        "acp-opencode-go",
+        ok("werserk13@example.com", [win("weekly", 3, 100)], "OpenCode Go"),
+      ),
+    ]);
+    const name = tile?.querySelector("[data-usage-tile-name]");
+    expect(name?.textContent).toBe("werserk13");
+    expect(
+      tile?.querySelector("[data-usage-tile-plan]")?.textContent,
+    ).toBe("OpenCode Go");
+    expect(
+      tile?.querySelector("[data-usage-tile-head]")?.className,
+    ).toContain("flex-wrap");
+  });
+
   it("marks every ring of a stale reading with ~", () => {
     const [tile] = renderTiles([
       entry(

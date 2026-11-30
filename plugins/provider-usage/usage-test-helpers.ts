@@ -29,8 +29,9 @@ export function win(
 export function ok(
   email: string | null,
   windows: UsageWindow[],
+  planLabel = "Pro",
 ): ProviderUsage {
-  return { status: "ok", accountEmail: email, planLabel: "Pro", windows };
+  return { status: "ok", accountEmail: email, planLabel, windows };
 }
 
 export function entry(
