@@ -21,7 +21,7 @@ import {
   usageFeedbackMessages,
 } from "./usage-feedback.js";
 import { groupUsage } from "./usage-groups.js";
-import { UsageTiles, UsageTooltipProvider } from "./usage-popover.js";
+import { UsageTiles } from "./usage-popover.js";
 import { usageTiles } from "./usage-tiles.js";
 import { UsageSettings } from "./settings.js";
 
@@ -355,7 +355,7 @@ export function ProviderUsageStatusContent({
   const panelId = useId();
 
   return (
-    <UsageTooltipProvider>
+    <>
       <div className="flex min-h-0 flex-col">
         <div
           data-provider-usage-header=""
@@ -464,7 +464,7 @@ export function ProviderUsageStatusContent({
           )}
         </ScrollArea>
       </div>
-    </UsageTooltipProvider>
+    </>
   );
 }
 

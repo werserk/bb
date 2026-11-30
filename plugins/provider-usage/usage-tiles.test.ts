@@ -14,6 +14,7 @@ import {
   paceFraction,
   ringTone,
   usageTiles,
+  type QuotaTile,
   type UsageTile,
 } from "./usage-tiles.js";
 
@@ -67,6 +68,10 @@ function only<K extends UsageTile["kind"]>(
   return tile as Extract<UsageTile, { kind: K }>;
 }
 
+const big = (tile: QuotaTile) => tile.windows[0]!;
+const small = (tile: QuotaTile) => tile.windows[1] ?? null;
+const pace = (tile: QuotaTile) => paceFraction(tile.windows[0]!, NOW);
+
 describe("paceFraction", () => {
   it("measures elapsed time against each known window length", () => {
     expect(paceFraction(grouped("five-hour", 4), NOW)).toBeCloseTo(0.2);
@@ -94,13 +99,13 @@ describe("paceFraction", () => {
       ]),
       "quota",
     );
-    expect(labelled.big.kind).toBe("custom");
-    expect(labelled.pace).toBeCloseTo(0.5);
+    expect(big(labelled).kind).toBe("custom");
+    expect(pace(labelled)).toBeCloseTo(0.5);
   });
 
   it("draws nothing for an unknown kind, a missing reset or a full window", () => {
     expect(
-      paceFraction(grouped("custom", 10, { short: "30d" }), NOW),
+      paceFraction(grouped("custom", 10, { short: "1mo" }), NOW),
     ).toBeNull();
     expect(paceFraction(grouped("weekly", null), NOW)).toBeNull();
     expect(
@@ -144,10 +149,10 @@ describe("usageTiles", () => {
       ]),
       "quota",
     );
-    expect(tile.big.kind).toBe("weekly");
-    expect(tile.big.usedPercent).toBe(96);
-    expect(tile.small?.usedPercent).toBe(36);
-    expect(tile.pace).toBeCloseTo((168 - 134) / 168);
+    expect(big(tile).kind).toBe("weekly");
+    expect(big(tile).usedPercent).toBe(96);
+    expect(small(tile).usedPercent).toBe(36);
+    expect(pace(tile)).toBeCloseTo((168 - 134) / 168);
     expect(tile.full).toBe(false);
   });
 
@@ -158,7 +163,7 @@ describe("usageTiles", () => {
       ]),
       "quota",
     );
-    expect(tile.small).toBeNull();
+    expect(small(tile)).toBeNull();
   });
 
   it("falls back to the most used window without a weekly one and never repeats five-hour", () => {
@@ -169,16 +174,58 @@ describe("usageTiles", () => {
       ]),
       "quota",
     );
-    expect(withMonth.big.short).toBe("30d");
-    expect(withMonth.small?.short).toBe("5h");
-    expect(withMonth.pace).toBeNull();
+    expect(big(withMonth).short).toBe("1mo");
+    expect(small(withMonth).short).toBe("5h");
+    expect(pace(withMonth)).toBeNull();
     const fiveOnly = only(
       tilesOf([entry("go", "acp-go", ok(null, [win("five-hour", 60, 2)]))]),
       "quota",
     );
-    expect(fiveOnly.big.short).toBe("5h");
-    expect(fiveOnly.small).toBeNull();
-    expect(fiveOnly.pace).toBeCloseTo(0.6);
+    expect(big(fiveOnly).short).toBe("5h");
+    expect(small(fiveOnly)).toBeNull();
+    expect(pace(fiveOnly)).toBeCloseTo(0.6);
+  });
+
+  it("shows the weekly window first, then five-hour and monthly companions, at most three", () => {
+    const tile = only(
+      tilesOf([
+        entry(
+          "go",
+          "acp-go",
+          ok(null, [
+            win("custom", 46, 400, { label: "Monthly limit" }),
+            win("weekly", 0, 160),
+            win("five-hour", 1, 3),
+            win("daily", 12, 20),
+          ]),
+        ),
+      ]),
+      "quota",
+    );
+    expect(tile.windows.map((window) => window.short)).toEqual([
+      "7d",
+      "5h",
+      "1d",
+    ]);
+    const go = only(
+      tilesOf([
+        entry(
+          "go",
+          "acp-go",
+          ok(null, [
+            win("custom", 46, 400, { label: "Monthly limit" }),
+            win("weekly", 0, 160),
+            win("five-hour", 1, 3),
+          ]),
+        ),
+      ]),
+      "quota",
+    );
+    expect(go.windows.map((window) => window.short)).toEqual([
+      "7d",
+      "5h",
+      "1mo",
+    ]);
   });
 
   it("prefers all-model windows and keeps per-model and spend windows out of the rings", () => {
@@ -199,8 +246,8 @@ describe("usageTiles", () => {
       ]),
       "quota",
     );
-    expect(tile.big.model).toBeNull();
-    expect(tile.big.usedPercent).toBe(20);
+    expect(big(tile).model).toBeNull();
+    expect(big(tile).usedPercent).toBe(20);
   });
 
   it("marks the tile full when only the five-hour ring is full and returns when it resets", () => {
@@ -218,10 +265,10 @@ describe("usageTiles", () => {
       "quota",
     );
     expect(tile.full).toBe(true);
-    expect(tile.big.full).toBe(false);
-    expect(tile.small?.full).toBe(true);
-    expect(tile.backAt).toBe(tile.small?.resetsAt);
-    expect(tile.pace).toBeCloseTo(0.5);
+    expect(big(tile).full).toBe(false);
+    expect(small(tile).full).toBe(true);
+    expect(tile.backAt).toBe(small(tile).resetsAt);
+    expect(pace(tile)).toBeCloseTo(0.5);
     const both = only(
       tilesOf([
         entry(
@@ -235,7 +282,7 @@ describe("usageTiles", () => {
       ]),
       "quota",
     );
-    expect(both.backAt).toBe(both.big.resetsAt);
+    expect(both.backAt).toBe(big(both).resetsAt);
   });
 
   it("marks a full big window and gives no pace arc", () => {
@@ -253,9 +300,9 @@ describe("usageTiles", () => {
       "quota",
     );
     expect(tile.full).toBe(true);
-    expect(tile.backAt).toBe(tile.big.resetsAt);
-    expect(tile.pace).toBeNull();
-    expect(tile.small?.usedPercent).toBe(0);
+    expect(tile.backAt).toBe(big(tile).resetsAt);
+    expect(pace(tile)).toBeNull();
+    expect(small(tile).usedPercent).toBe(0);
   });
 
   it("builds a pay-as-you-go tile from the dollar budget with today's spend when reported", () => {

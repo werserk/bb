@@ -26,9 +26,7 @@ interface TileBase {
 
 export interface QuotaTile extends TileBase {
   kind: "quota";
-  big: GroupedWindow;
-  small: GroupedWindow | null;
-  pace: number | null;
+  windows: GroupedWindow[];
   full: boolean;
   backAt: string | null;
 }
@@ -80,21 +78,23 @@ function highest(windows: GroupedWindow[]): GroupedWindow | null {
   return best;
 }
 
-export function ringWindows(account: GroupedAccount): {
-  big: GroupedWindow | null;
-  small: GroupedWindow | null;
-} {
+const COMPANION_ORDER = ["5h", "1d", "7d", "1mo"];
+const MAX_RINGS = 3;
+
+export function ringWindows(account: GroupedAccount): GroupedWindow[] {
   const limits = account.windows.filter((window) => window.cost === null);
   const shared = limits.filter((window) => window.model === null);
   const pool = shared.length > 0 ? shared : limits;
-  const big =
+  const main =
     pool.find((window) => inferredKind(window) === "weekly") ?? highest(pool);
-  if (big === null) return { big: null, small: null };
-  const small =
-    inferredKind(big) === "five-hour"
-      ? null
-      : (pool.find((window) => inferredKind(window) === "five-hour") ?? null);
-  return { big, small };
+  if (main === null) return [];
+  const companions: GroupedWindow[] = [];
+  for (const short of COMPANION_ORDER) {
+    if (short === main.short) continue;
+    const window = pool.find((candidate) => candidate.short === short);
+    if (window !== undefined) companions.push(window);
+  }
+  return [main, ...companions].slice(0, MAX_RINGS);
 }
 
 function withCost(
@@ -144,19 +144,15 @@ export function accountTile(
   }
   if (account.state === "new")
     return { kind: "empty", key, provider, account, reason: "new" };
-  const { big, small } = ringWindows(account);
-  if (big !== null) {
-    const full = [big, small].filter(
-      (window): window is GroupedWindow => window !== null && window.full,
-    );
+  const windows = ringWindows(account);
+  if (windows.length > 0) {
+    const full = windows.filter((window) => window.full);
     return {
       kind: "quota",
       key,
       provider,
       account,
-      big,
-      small,
-      pace: paceFraction(big, now),
+      windows,
       full: full.length > 0,
       backAt: latestReset(full),
     };

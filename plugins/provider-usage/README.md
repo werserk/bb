@@ -1,33 +1,35 @@
 # Provider usage
 
 Shows usage from enabled usage-source plugins in the sidebar footer's **Usage**
-popover: a grid of tiles, three per row, one per account across every machine
-and shared source (such as Account Pooler), ordered by provider and then by
-account. A tile shows the provider icon, the account name (the email's local
-part) and its plan. Its big ring shows the weekly window, or the most used
-all-models window when there is no weekly one (with that window's short name
-under the percent). Inside it, a thin even-pace arc shows how much of the
-window has elapsed (five-hour, daily and weekly windows, including custom
+popover: a grid of compact cards, one per account across every machine and
+shared source (such as Account Pooler), ordered by provider and then by
+account. The grid adapts to the panel width (container queries): one card per
+row when very narrow, two by default, three from 460 px and four from 620 px.
+A card shows the provider icon, the account name (the email's local part) and
+its plan (hidden when the name already contains it). Its main ring shows the
+weekly window, or the most used all-models window when there is no weekly one,
+as percent used. Up to two mini rings stand beside it, stacked to its height,
+in the order 5h, 1d, 7d, 1mo (OpenCode Go shows its monthly window as 1mo);
+clicking a mini ring swaps it with the main ring, and keyboard focus stays on
+that slot. On the main ring stroke a short even-pace tick marks how much of
+the window has elapsed (five-hour, daily and weekly windows, including custom
 windows whose label names one of these lengths; none for unknown lengths, a
-missing reset or a full window). A small ring shows the five-hour window when
-it is not already the big one. Rings are neutral below 90 %, amber from 90 %
-and red when full. A tile is full when any of its rings is full: it is tinted
-red and its bottom line says when it is back (the later reset when both are
-full); otherwise the bottom line shows the big window's reset. A legend names
-7d, 5h and even pace.
+missing reset or a full window); it is light blue, and red when usage is ahead
+of pace. Rings are neutral below 90 %, yellow from 90 % and red when full. A
+card is full when any of its rings is full and is then tinted red. The bottom
+line shows the main ring's window and the time to its reset (`7d · 5d`). A
+legend names the even-pace tick.
 
 Providers that report only dollar budgets get a budget tile: the ring is the
-budget used, the centre shows what is left, and the bottom line shows today's
-spend when a daily cost window exists (the budget itself or another one),
-otherwise the limit. Unavailable accounts show a dashed ring with `!` and a
+budget used, the centre shows the dollars spent, and the bottom line shows the
+limit, plus today's spend when a separate daily cost window exists. Unavailable accounts show a dashed ring with `!` and a
 short action chip: **Sign in** for a signed-out or expired account, the HTTP
 code and **Fix** when the message names an HTTP status, **Key · Fix** for a
 shared key source without an account identity (never Sign in), else **Fix**.
 An account with no first reading shows a dashed `–` ring and "no reading yet";
-an observed account that reports no limits says so. Every tile has a tooltip
-(300 ms on hover, immediate on keyboard focus; Escape closes only the tooltip)
-with every window's percent or dollars and reset, the error and any failure
-or staleness.
+an observed account that reports no limits says so. Cards have no hover
+tooltips; each card's accessible label carries every window's percent or
+dollars and reset, the error and any failure or staleness.
 
 Account states: ready, full (an all-models window at 100 % whose reset has
 not passed), new (no first reading: a source reports `ok` with no windows and a

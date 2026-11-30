@@ -621,3 +621,16 @@ export function HOneAccountProvider() {
     </HStory>
   );
 }
+
+export function HGridWidths() {
+  return (
+    <div className="m-6 flex flex-col gap-6">
+      {[200, 300, 363, 460, 540, 640].map((width) => (
+        <div key={width} data-grid-width={width} className="space-y-1">
+          <div className="text-xs text-muted-foreground">{width}px</div>
+          <HPreview snapshot={panelSnapshot} width={width} />
+        </div>
+      ))}
+    </div>
+  );
+}

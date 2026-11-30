@@ -117,7 +117,7 @@ function shortWindow(window: UsageWindow): string {
   if (/^five-hour limit$|^5 hours?$/iu.test(label)) return "5h";
   if (/^weekly limit$|^week(ly)?$/iu.test(label)) return "7d";
   if (/^daily limit$|^day$/iu.test(label)) return "1d";
-  if (/^monthly limit$|^month(ly)?$|^30 days?$/iu.test(label)) return "30d";
+  if (/^monthly limit$|^month(ly)?$|^30 days?$/iu.test(label)) return "1mo";
   return label;
 }
 
