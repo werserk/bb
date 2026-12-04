@@ -19,7 +19,7 @@
 .composer-context-tabs {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   min-width: 0;
   height: auto;
   overflow-x: clip;
@@ -191,4 +191,12 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   overflow: visible;
+}
+.composer-context-plan {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.composer-context-plan > button[data-context-fit] {
+  margin-bottom: 4px;
 }
