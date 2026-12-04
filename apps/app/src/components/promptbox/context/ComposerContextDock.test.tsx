@@ -219,9 +219,9 @@ describe("composer context strip", () => {
     expect(sections).toHaveLength(1);
     expect(within(region).getByText("Question rows")).toBeTruthy();
     expect(within(region).getByText("Waiting child rows")).toBeTruthy();
-    const heading = within(region).getByRole("heading");
-    expect(heading.textContent).toContain("Needs you");
-    expect(heading.textContent).toContain("5");
+    expect(within(region).queryByRole("heading")).toBeNull();
+    expect(sections[0].getAttribute("aria-label")).toBe("Needs you");
+    expect(sections[0].textContent).not.toContain("Needs you ·");
   });
 
   it("shows the reported tally on the Changes chip", () => {
