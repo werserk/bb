@@ -1,3 +1,8 @@
+> **ARCHIVED (2026-12-05).** This werserk fork of bb is frozen. Daily bb runs stock upstream bb
+> (bb-app from npm). Do not change bb core here or build fork releases. Any new capability goes
+> through plugins (public: github.com/werserk/bb-plugins; private: bb-plugin-lab) or other upstream
+> extension mechanisms (skills, settings, MCP). The last fork state is the tag `preserve/fork-final`.
+
 # werserk/bb fork
 
 This is a maintained downstream fork of [get-bb/bb](https://github.com/get-bb/bb). `fork/main` started at the upstream release tag `desktop-v0.48.1`, now carries upstream `desktop-v0.50.1` merged in (after `desktop-v0.49.0`), and adds only downstream patches; it integrates upstream `desktop-v*` release tags, never upstream `main`. Architecture, branch model, release policy and the patch ledger live in the maintainer's repository: `docs/bb-fork/` in [werserk/bb-plugin-lab](https://github.com/werserk/bb-plugin-lab) (private).

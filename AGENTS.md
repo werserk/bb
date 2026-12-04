@@ -1,3 +1,8 @@
+> **ARCHIVED (2026-12-05).** This werserk fork of bb is frozen. Daily bb runs stock upstream bb
+> (bb-app from npm). Do not change bb core here or build fork releases. Any new capability goes
+> through plugins (public: github.com/werserk/bb-plugins; private: bb-plugin-lab) or other upstream
+> extension mechanisms (skills, settings, MCP). The last fork state is the tag `preserve/fork-final`.
+
 # Codebase Guidelines
 
 ## Task Completion
