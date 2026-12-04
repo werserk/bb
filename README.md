@@ -1,3 +1,7 @@
+> **ARCHIVED (2026-12-05).** This fork is no longer maintained. Use upstream bb:
+> https://github.com/get-bb/bb. werserk's bb extensions ship as plugins in
+> https://github.com/werserk/bb-plugins. Do not change bb core here.
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="https://github.com/user-attachments/assets/e40bda56-54a4-47f8-a417-6bbadf2e5b40">

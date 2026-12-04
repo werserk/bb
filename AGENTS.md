@@ -1,3 +1,6 @@
+> **ARCHIVED (2026-12-05).** This fork is frozen. Do not change bb core here; extend bb only through
+> plugins (https://github.com/werserk/bb-plugins) or other upstream extension mechanisms.
+
 # Codebase Guidelines
 
 ## Task Completion
