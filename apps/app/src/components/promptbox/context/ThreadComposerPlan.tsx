@@ -152,14 +152,6 @@ export function ComposerPlanSteps({
   );
   return (
     <div className="composer-context-plan">
-      {snapshot.staleSince !== undefined && (
-        <p
-          data-context-fit=""
-          className="px-1.5 pb-1 text-xs text-muted-foreground"
-        >
-          Plan from an earlier turn
-        </p>
-      )}
       {done.length > 0 && (
         <PlanDisclosure
           label={`${done.length} ${done.length === 1 ? "step" : "steps"} done`}
