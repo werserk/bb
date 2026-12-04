@@ -143,7 +143,7 @@ export function ContextRowAction({
         "inline-flex min-w-16 items-center justify-center gap-1 whitespace-nowrap rounded-md px-2 py-0.5 text-xs",
         variant === "primary"
           ? "bg-attention font-medium text-attention-foreground"
-          : "border border-border text-foreground opacity-0 transition-opacity group-hover/context-row:opacity-100 group-focus-within/context-row:opacity-100",
+          : "border border-border text-muted-foreground transition-colors group-hover/context-row:text-foreground group-focus-within/context-row:text-foreground",
         className,
       )}
     >

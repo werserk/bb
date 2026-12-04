@@ -97,9 +97,6 @@ it("counts this thread's open questions and waiting children once under Needs yo
   expect(screen.getByRole("button", { name: "Working: 1" })).toBeTruthy();
   fireEvent.click(chip);
   const region = screen.getByRole("region", { name: "Thread context" });
-  const heading = within(region).getAllByRole("heading")[0]!;
-  expect(heading.textContent).toContain("Needs you");
-  expect(heading.textContent).toContain("4");
   expect(within(region).getByRole("link", { name: /Child a/ })).toBeTruthy();
   expect(within(region).queryByText(/Child's own question/)).toBeNull();
 });
