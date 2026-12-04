@@ -241,12 +241,18 @@ export function ThreadComposerPlan({ threadId }: { threadId: string }) {
     thread?.runtime?.displayStatus === "active" &&
     !thread.serviceTurn &&
     !plan?.attentionInteractionIds.length;
+  const finished =
+    current != null &&
+    current.items.length > 0 &&
+    current.items.every((step) => step.status === "completed");
+  const attention = plan?.attentionInteractionIds.length ?? 0;
   if (
     hidden ||
     (result.status !== "error" &&
       !current &&
       !plan?.previousPlans.length &&
-      !pendingQuestions.length)
+      !pendingQuestions.length) ||
+    (finished && !failed && !pendingQuestions.length && attention === 0)
   )
     return null;
   const done =

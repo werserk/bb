@@ -109,35 +109,6 @@
 .composer-context-section:last-child {
   margin-bottom: 0;
 }
-.composer-context-heading {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin: 0 0 2px;
-  padding: 0 6px;
-  font-size: var(--text-2xs);
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--muted-foreground);
-}
-.composer-context-heading::after {
-  content: "";
-  flex: 1;
-  height: 1px;
-  margin-left: 4px;
-  background: color-mix(in oklab, var(--border) 70%, transparent);
-}
-.composer-context-heading-count {
-  font-variant-numeric: tabular-nums;
-}
-.composer-context-section[data-context-tone="attention"]
-  .composer-context-heading {
-  color: var(--attention);
-}
-.composer-context-section[data-context-tone="error"] .composer-context-heading {
-  color: var(--destructive-text);
-}
 .composer-context-section :where([data-composer-context-card]) {
   margin: 0;
   border: 0;

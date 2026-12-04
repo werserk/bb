@@ -417,24 +417,9 @@ export function ComposerContextDock({
                 data-context-section={active.key}
                 data-context-kind={active.kind}
                 data-context-tone={active.tone}
-                aria-labelledby={`${panelId}-${active.key}`}
+                aria-label={active.label}
                 className="composer-context-section"
               >
-                <h3
-                  id={`${panelId}-${active.key}`}
-                  data-context-heading=""
-                  className="composer-context-heading"
-                >
-                  <span>{active.label}</span>
-                  {active.count !== undefined && (
-                    <>
-                      <span aria-hidden>·</span>
-                      <span className="composer-context-heading-count">
-                        {active.count}
-                      </span>
-                    </>
-                  )}
-                </h3>
                 {active.entries.map((entry) => (
                   <ContextBody key={entry.id} entry={entry} />
                 ))}

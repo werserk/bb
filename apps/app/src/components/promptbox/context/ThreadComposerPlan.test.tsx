@@ -208,3 +208,19 @@ it("collapses done steps and earlier plans, highlights the current step and drop
   );
   expect(screen.queryByText(/Earlier plan history truncated/)).toBeNull();
 });
+it("shows nothing once the plan is finished", () => {
+  const step = (id: string) => ({
+    id,
+    text: `Step ${id}`,
+    status: "completed",
+    interactionIds: [],
+  });
+  facts.view!.current!.items = [
+    step("a"),
+    step("b"),
+    step("c"),
+  ] as unknown as NonNullable<ThreadPlanView["current"]>["items"];
+  render(<Fixture />);
+  expect(screen.queryByRole("button", { name: /^Plan/ })).toBeNull();
+  expect(screen.queryByRole("region", { name: "Thread context" })).toBeNull();
+});
