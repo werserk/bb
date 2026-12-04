@@ -138,9 +138,10 @@ import { HistoryCommandHandlers } from "./HistoryCommandHandlers";
 
 const SIDEBAR_WIDTH_KEY = "bb.sidebar.width";
 const SIDEBAR_OPEN_KEY = "bb.sidebar.open";
-const SIDEBAR_MIN_WIDTH = 240;
+const SIDEBAR_MIN_WIDTH = 180;
 const SIDEBAR_MAX_WIDTH = 460;
 const SIDEBAR_DEFAULT_WIDTH = 320;
+const SIDEBAR_COLLAPSE_WIDTH = 160;
 
 function clampSidebarWidth(value: number) {
   return Math.min(SIDEBAR_MAX_WIDTH, Math.max(SIDEBAR_MIN_WIDTH, value));
@@ -773,6 +774,21 @@ function AppLayoutContent({ children }: AppLayoutProps) {
     resetSidebarResizeDocumentState();
   }, [store]);
 
+  const collapseSidebarFromResize = useCallback(() => {
+    if (animationFrameRef.current !== null) {
+      window.cancelAnimationFrame(animationFrameRef.current);
+      animationFrameRef.current = null;
+    }
+    flushSync(() => {
+      store.set(sidebarLiveWidthAtom, null);
+      store.set(sidebarOpenAtom, false);
+    });
+    dispatchBrowserViewBoundsSync();
+    window.requestAnimationFrame(dispatchBrowserViewBoundsSync);
+    setIsSidebarResizing(false);
+    resetSidebarResizeDocumentState();
+  }, [store]);
+
   useEffect(() => {
     if (!isSidebarResizing) return;
 
@@ -786,7 +802,12 @@ function AppLayoutContent({ children }: AppLayoutProps) {
 
     const handleMouseMove = (event: MouseEvent) => {
       const delta = event.clientX - startXRef.current;
-      liveWidthRef.current = clampSidebarWidth(startWidthRef.current + delta);
+      const nextWidth = startWidthRef.current + delta;
+      if (nextWidth <= SIDEBAR_COLLAPSE_WIDTH) {
+        collapseSidebarFromResize();
+        return;
+      }
+      liveWidthRef.current = clampSidebarWidth(nextWidth);
       if (animationFrameRef.current === null) {
         animationFrameRef.current =
           window.requestAnimationFrame(applyLiveWidth);
@@ -815,7 +836,7 @@ function AppLayoutContent({ children }: AppLayoutProps) {
       store.set(sidebarLiveWidthAtom, null);
       resetSidebarResizeDocumentState();
     };
-  }, [finishSidebarResize, isSidebarResizing, store]);
+  }, [collapseSidebarFromResize, finishSidebarResize, isSidebarResizing, store]);
 
   useEffect(() => {
     if (typeof document === "undefined") return;
