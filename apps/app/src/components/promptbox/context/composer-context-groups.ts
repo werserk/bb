@@ -67,7 +67,7 @@ function toGroup(
   const first = ordered[0]!;
   const tone = ordered.some((entry) => entry.tone === "error")
     ? "error"
-    : ordered.some((entry) => entry.tone === "attention")
+    : kind === "needs-you" || ordered.some((entry) => entry.tone === "attention")
       ? "attention"
       : undefined;
   return {

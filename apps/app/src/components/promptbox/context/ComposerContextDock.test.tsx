@@ -756,4 +756,27 @@ describe("composer context preview", () => {
     expect(within(region).getByText("Snapshot proposal")).toBeTruthy();
     expect(within(region).queryByText("Plan body")).toBeNull();
   });
+  it("paints the needs-you chip in the attention colour", () => {
+    render(
+      <ComposerContextProvider>
+        <ComposerContextSources>
+          <ComposerContextItem
+            id="question"
+            label="Pick a branch"
+            icon="CircleQuestion"
+            group="attention"
+            kind="needs-you"
+          >
+            <p>Which branch?</p>
+          </ComposerContextItem>
+        </ComposerContextSources>
+        <ComposerContextDock>
+          <textarea aria-label="Draft" />
+        </ComposerContextDock>
+      </ComposerContextProvider>,
+    );
+    const chip = screen.getByRole("button", { name: "Needs you" });
+    expect(chip.getAttribute("data-context-tone")).toBe("attention");
+    expect(chip.className).toContain("text-attention");
+  });
 });
