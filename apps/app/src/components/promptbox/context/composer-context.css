@@ -41,6 +41,15 @@
   white-space: nowrap;
   font-size: var(--text-2xs);
 }
+/* Tone colour lives here, not in the button's utility class: utilities sit in
+   @layer utilities, and any unlayered rule beats a layered one regardless of
+   specificity, so `text-attention` on the button never paints. */
+.composer-context-tabs > button[data-context-tone="attention"] {
+  color: var(--attention);
+}
+.composer-context-tabs > button[data-context-tone="error"] {
+  color: var(--destructive-text);
+}
 .composer-context-label {
   min-width: 0;
   max-width: 160px;
