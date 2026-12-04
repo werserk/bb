@@ -838,15 +838,16 @@ describe("QueuedMessagesList", () => {
     expect(getByRole("dialog")).toBeTruthy();
   });
 
-  it("limits collapsed action hiding to compact widths", () => {
+  it("keeps the row actions visible instead of revealing them on hover", () => {
     const { container } = renderQueuedMessages([
       makeQueuedMessage("q_one", "First queued message"),
     ]);
     const actions = container.querySelector("[data-queued-message-actions]");
 
-    expect(actions?.classList.contains("max-md:hidden")).toBe(true);
+    expect(actions?.classList.contains("max-md:hidden")).toBe(false);
     expect(actions?.classList.contains("hidden")).toBe(false);
-    expect(actions?.classList.contains("md:flex")).toBe(true);
+    expect(actions?.classList.contains("opacity-0")).toBe(false);
+    expect(actions?.classList.contains("flex")).toBe(true);
   });
 
   it("expands one row's actions inline and resets them outside the queue", () => {
@@ -2533,7 +2534,7 @@ it("keeps the context queue as preview rows and opens full controls only on Edit
   expect(
     screen.getByText("Then inspect PayPal").closest("[data-context-row]"),
   ).toBeTruthy();
-  expect(screen.getByText("Sends when the agent finishes")).toBeTruthy();
+  expect(screen.queryByText("Sends when the agent finishes")).toBeNull();
   expect(
     screen.queryByRole("button", { name: "Expand queued messages" }),
   ).toBeNull();

@@ -204,8 +204,8 @@ export function getInlineEditorSurfaceMaxHeight({
 
 function queuedMarkdownPreviewClass(compact: boolean): string {
   return cn(
-    "block min-w-0 truncate",
-    compact ? "!text-xs !leading-4" : "!text-sm !leading-5",
+    "block min-w-0",
+    compact ? "truncate !text-xs !leading-4" : "line-clamp-2 !text-sm !leading-5",
   );
 }
 
@@ -911,13 +911,13 @@ const QueuedMessageRow = memo(function QueuedMessageRow({
       data-queued-message-id={queuedMessage.id}
       data-queued-message-group-boundary-row={isGroupBoundary ? "" : undefined}
       className={cn(
-        "group/dispatch-row relative border-b border-border/35 px-2.5 py-0.5",
-        !isGroupBoundary && "last:border-b-0",
+        "group/dispatch-row relative rounded-lg border border-border/50 bg-foreground/[0.02] px-2 py-2",
+        "mb-1.5 last:mb-0",
         isDragging &&
-          "z-20 rounded-lg border border-border bg-background opacity-90 shadow-lift",
+          "z-20 border-border bg-background opacity-90 shadow-lift",
       )}
     >
-      <div className="flex items-center gap-1.5">
+      <div className="flex items-start gap-1.5">
         <Button
           ref={setActivatorNodeRef}
           type="button"
@@ -1029,32 +1029,22 @@ const QueuedMessageRow = memo(function QueuedMessageRow({
               <div
                 ref={actionsRef}
                 data-queued-message-actions=""
-                className={cn(
-                  PROMPT_STACK_ROW_ACTION_TAKEOVER_CLASS,
-                  "pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 items-center gap-0.5 rounded-md opacity-0 transition-opacity duration-[120ms] ease-out md:flex",
-                  mobileActionsExpanded
-                    ? "flex max-md:pointer-events-auto max-md:opacity-100"
-                    : "max-md:hidden",
-                  "group-hover/dispatch-row:pointer-events-auto group-hover/dispatch-row:opacity-100",
-                  "group-focus-within/dispatch-row:pointer-events-auto group-focus-within/dispatch-row:opacity-100",
-                )}
+                className="pointer-events-auto flex shrink-0 items-center gap-1 self-center rounded-md"
               >
                 {sendAllowed ? (
                   <Tooltip>
                     <TooltipTrigger asChild>
                       <Button
                         type="button"
-                        size="icon"
-                        variant="ghost"
-                        className={cn(
-                          "shrink-0 text-muted-foreground",
-                          compact ? "size-7" : "size-8",
-                        )}
+                        size="sm"
+                        variant="outline"
+                        className="h-7 shrink-0 gap-1 px-2 text-2xs"
                         disabled={actionDisabled || sendDisabled}
                         onClick={() => onSend(queuedMessage.id)}
                         aria-label={sendAriaLabel}
                       >
-                        <Icon name="Sent" className="size-4" aria-hidden />
+                        <Icon name="Sent" className="size-3.5" aria-hidden />
+                        <span aria-hidden>{sendLabel}</span>
                       </Button>
                     </TooltipTrigger>
                     <TooltipContent className="max-md:hidden">
@@ -1068,12 +1058,9 @@ const QueuedMessageRow = memo(function QueuedMessageRow({
                     <TooltipTrigger asChild>
                       <Button
                         type="button"
-                        size="icon"
-                        variant="ghost"
-                        className={cn(
-                          "shrink-0 text-muted-foreground",
-                          compact ? "size-7" : "size-8",
-                        )}
+                        size="sm"
+                        variant="outline"
+                        className="h-7 shrink-0 gap-1 px-2 text-2xs"
                         disabled={actionDisabled}
                         onClick={() =>
                           onEdit({
@@ -1083,7 +1070,8 @@ const QueuedMessageRow = memo(function QueuedMessageRow({
                         }
                         aria-label={`Edit queued message ${index + 1}`}
                       >
-                        <Icon name="Edit" className="size-4" aria-hidden />
+                        <Icon name="Edit" className="size-3.5" aria-hidden />
+                        <span aria-hidden>Edit</span>
                       </Button>
                     </TooltipTrigger>
                     <TooltipContent className="max-md:hidden">
@@ -1833,9 +1821,7 @@ export function QueuedMessagesList({
               subline={
                 processing ? (
                   processingLabel
-                ) : !queuedMessageHasWaitLine(message) ? (
-                  "Sends when the agent finishes"
-                ) : (
+                ) : !queuedMessageHasWaitLine(message) ? undefined : (
                   <QueuedMessageWaitLine
                     queuedMessage={message}
                     threadStatus={threadStatus}
